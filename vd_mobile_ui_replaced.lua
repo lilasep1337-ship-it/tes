@@ -908,7 +908,7 @@ local othersTab = window:AddTab("LAINNYA", "gear", "Pengaturan dan kontrol skrip
 local controlGroup = othersTab:AddLeftGroupbox("KONTROL MENU", "gear")
 controlGroup:AddParagraph({
     Title = "CUKY PUQY",
-    Content = isMobile and "Gunakan tombol melayang Mario Hub untuk membuka atau menyembunyikan menu." or "Gunakan Right Control untuk menyembunyikan atau menampilkan menu.",
+    Content = isMobile and "Gunakan tombol melayang Cuqy Hub untuk membuka atau menyembunyikan menu." or "Gunakan Right Control untuk menyembunyikan atau menampilkan menu.",
 })
 local cfgStatusLbl = controlGroup:AddLabel("CONFIG TERSIMPAN OTOMATIS")
 
