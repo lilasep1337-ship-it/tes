@@ -88,6 +88,9 @@ local espWindow               = cfg.espWindow
 local espHook                 = cfg.espHook
 local espGenerator            = cfg.espGenerator
 local espGate                 = cfg.espGate
+local KILLER_RADIUS            = tonumber(cfg.killerRadius) or 15
+local killerRadiusParts        = {}
+local scpHighlights             = {}
 local crosshairEnabled        = cfg.crosshairEnabled
 local fovEnabled              = cfg.fovEnabled
 local skillcheckEnabled           = cfg.skillcheckEnabled
@@ -144,6 +147,7 @@ local function saveAll()
         espHook                 = espHook,
         espGenerator            = espGenerator,
         espGate                 = espGate,
+        killerRadius             = KILLER_RADIUS,
         crosshairEnabled        = crosshairEnabled,
         fovEnabled              = fovEnabled,
         fullBrightEnabled       = fullBrightEnabled,
@@ -671,6 +675,55 @@ workspace.DescendantRemoving:Connect(function(obj)
         removeTrapHighlight(obj)
     end
 end)
+
+-- SCP ESP otomatis ikut ESP Player
+local function isSCPObject(obj)
+    if not (obj:IsA("Model") or obj:IsA("BasePart")) then return false end
+    local n = string.lower(obj.Name)
+    return n:match("^scp%d*$") ~= nil or obj:GetAttribute("Cured") == 3
+end
+local function applySCPHighlight(obj)
+    if not obj or not obj.Parent then return end
+    local h = scpHighlights[obj]
+    if not h or not h.Parent then
+        h = Instance.new("Highlight"); h.Name = "HANGMA_SCPESP"; h.Adornee = obj
+        h.FillColor = Color3.fromRGB(150, 0, 255); h.OutlineColor = h.FillColor
+        h.FillTransparency = 0.45; h.OutlineTransparency = 0; h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        h.Parent = obj; scpHighlights[obj] = h
+    end
+    h.Enabled = espPlayer
+end
+local function scanSCPs()
+    for _, obj in ipairs(workspace:GetDescendants()) do if isSCPObject(obj) then applySCPHighlight(obj) end end
+end
+local function setSCPEnabled(state)
+    for obj, h in pairs(scpHighlights) do if h and h.Parent then h.Enabled = state else scpHighlights[obj] = nil end end
+end
+workspace.DescendantAdded:Connect(function(obj)
+    if espPlayer and isSCPObject(obj) then task.defer(function() applySCPHighlight(obj) end) end
+end)
+workspace.DescendantRemoving:Connect(function(obj) if scpHighlights[obj] then scpHighlights[obj] = nil end end)
+
+local function updateKillerRadius()
+    local seen = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and isKillerTeam(p) and p.Character then
+            local root = p.Character:FindFirstChild("HumanoidRootPart")
+            if root then
+                seen[p] = true; local part = killerRadiusParts[p]
+                if not part or not part.Parent then
+                    part = Instance.new("Part"); part.Name = "HANGMA_KillerRadius"; part.Anchored = true
+                    part.CanCollide = false; part.CanTouch = false; part.CanQuery = false; part.Shape = Enum.PartType.Cylinder
+                    part.Material = Enum.Material.Neon; part.Color = ESPColors.Killer; part.Parent = workspace; killerRadiusParts[p] = part
+                end
+                part.Size = Vector3.new(0.08, KILLER_RADIUS * 2, KILLER_RADIUS * 2)
+                part.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, 0, math.rad(90))
+                part.Transparency = espPlayer and 0.82 or 1
+            end
+        end
+    end
+    for p, part in pairs(killerRadiusParts) do if not seen[p] then pcall(function() part:Destroy() end); killerRadiusParts[p] = nil end end
+end
 
 -- ========================
 -- GUI SETUP
@@ -1342,9 +1395,12 @@ local updateESPPlayerUI = createToggle(ESPFrame, "P", "Player + Trap Highlight",
     -- trap ikut espPlayer
     if v then
         scanTraps()
+        scanSCPs()
+        setSCPEnabled(true)
         setAllTrapEnabled(true)
     else
         setAllTrapEnabled(false)
+        setSCPEnabled(false)
         for _, p in ipairs(Players:GetPlayers()) do
             if p ~= LocalPlayer and p.Character then
                 local h = p.Character:FindFirstChild("H")
@@ -1405,6 +1461,9 @@ local function doReset()
     espPlayer = false; arrowVeilEnabled = false; espPallet = false; espWindow = false
     clearAllAnimationArrowLines()
     espHook = false; espGenerator = false; espGate = false
+    setSCPEnabled(false)
+    for obj, h in pairs(scpHighlights) do pcall(function() h:Destroy() end); scpHighlights[obj] = nil end
+    for p, part in pairs(killerRadiusParts) do pcall(function() part:Destroy() end); killerRadiusParts[p] = nil end
     if not aimZoomActive then
         pcall(function() Camera.FieldOfView = defaultFOV end)
     end
@@ -1537,6 +1596,8 @@ local function RefreshObjectESP()
         -- scan trap sekalian di sini
         if isTrapObject(obj) then applyTrapHighlight(obj) end
     end
+    scanSCPs()
+    setSCPEnabled(espPlayer)
     local Map = workspace:FindFirstChild("Map")
     if not Map then return end
     for _, obj in ipairs(Map:GetDescendants()) do
@@ -1847,6 +1908,7 @@ _MainHBConnection = RunService.Heartbeat:Connect(function()
         end
     end
     pcall(updateAnimationArrowESP)
+    pcall(updateKillerRadius)
 
     if myRoot then
         local warn = myRoot:FindFirstChild("KillerWarn")
@@ -1904,6 +1966,6 @@ end)
 SetupIndicatorGui()
 RefreshObjectESP()
 -- scan trap awal kalau espPlayer sudah aktif dari config
-if espPlayer then scanTraps() end
+if espPlayer then scanTraps(); scanSCPs() end
 InitializeAutobuy()
 showTab("SURVIVOR")
