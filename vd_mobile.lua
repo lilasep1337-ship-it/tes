@@ -722,8 +722,8 @@ local function updateKillerDistance()
                 local label = bb:FindFirstChild("Distance")
                 if label then
                     local distance = math.floor((root.Position - myRoot.Position).Magnitude + 0.5)
-                    label.Text = string.format("Killer: %d m", distance)
-                    label.TextColor3 = ESPColors.Killer
+                    label.Text = string.format("%d m", distance)
+                    label.TextColor3 = C.white
                 end
             elseif bb then
                 bb:Destroy()
