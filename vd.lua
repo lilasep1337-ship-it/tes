@@ -29,6 +29,8 @@ local fullBrightEnabled = false
 local aimZoomActive     = false
 local skillcheckEnabled = false
 local skillcheckNotPerfectEnabled = false
+local instantSkillcheckEnabled = false
+local noSkillcheckEnabled = false
 local menuVisible       = true
 
 local isMouseDown        = false
@@ -38,6 +40,7 @@ local targetFOV     = 100
 local defaultFOV    = Camera.FieldOfView
 local espPallet     = false
 local espGenerator  = false
+local scpHighlights = {}
 
 -- ========================
 -- AUTO SAVE / LOAD CONFIG
@@ -70,6 +73,8 @@ local function saveConfig()
                 fullBrightEnabled = fullBrightEnabled,
                 skillcheckEnabled = skillcheckEnabled,
                 skillcheckNotPerfectEnabled = skillcheckNotPerfectEnabled,
+                instantSkillcheckEnabled = instantSkillcheckEnabled,
+                noSkillcheckEnabled = noSkillcheckEnabled,
                 targetFOV = targetFOV,
             }))
         end
@@ -84,6 +89,8 @@ fovEnabled = Config.fovEnabled == true
 fullBrightEnabled = Config.fullBrightEnabled == true
 skillcheckEnabled = Config.skillcheckEnabled == true
 skillcheckNotPerfectEnabled = Config.skillcheckNotPerfectEnabled == true
+instantSkillcheckEnabled = Config.instantSkillcheckEnabled == true
+noSkillcheckEnabled = Config.noSkillcheckEnabled == true
 targetFOV = tonumber(Config.targetFOV) or 100
 
 -- Snapshot current Lighting values so Full Bright can restore them on reset.
@@ -633,6 +640,7 @@ end
 createSection(HomeFrame, "KEYBIND DEFAULT", 157)
 local keybinds = {
     { key = "R-CTRL", desc = "Sembunyikan / Tampilkan Menu" },
+    { key = "PGUP / PGDN", desc = "Panic: matikan / pulihkan fitur" },
 }
 for i, kb in ipairs(keybinds) do
     local kCard = createCard(HomeFrame, 182 + (i-1) * 48, 40)
@@ -665,6 +673,8 @@ end
 createSection(SurvivorFrame, "SKILLCHECK", 5)
 local updateSkillcheckUI = createToggle(SurvivorFrame, "✓", "Skillcheck Sempurna", 30, skillcheckEnabled, function(v) skillcheckEnabled = v; saveConfig() end)
 local updateSkillcheckNotPerfectUI = createToggle(SurvivorFrame, "✗", "Auto Gen (Not Perfect)", 78, skillcheckNotPerfectEnabled, function(v) skillcheckNotPerfectEnabled = v; saveConfig() end)
+local updateInstantSkillcheckUI = createToggle(SurvivorFrame, "⚡", "Instant Skillcheck", 126, instantSkillcheckEnabled, function(v) instantSkillcheckEnabled = v; saveConfig() end)
+local updateNoSkillcheckUI = createToggle(SurvivorFrame, "⊘", "No Skillcheck", 174, noSkillcheckEnabled, function(v) noSkillcheckEnabled = v; saveConfig() end)
 
 -- ========================
 -- VISUAL TAB
@@ -676,6 +686,8 @@ local updateESPUI = createToggle(VisualFrame, "👁", "ESP Player + Trap Butcher
     if v then
         -- aktifkan trap scan sekalian
         scanTraps()
+        scanSCPs()
+        setSCPEnabled(true)
     else
         -- matikan highlight player
         for _, p in pairs(Players:GetPlayers()) do
@@ -685,9 +697,8 @@ local updateESPUI = createToggle(VisualFrame, "👁", "ESP Player + Trap Butcher
             end
         end
         -- matikan trap highlight
-        for obj in pairs(trapHighlights) do
-            removeTrapHighlight(obj)
-        end
+        for obj in pairs(trapHighlights) do removeTrapHighlight(obj) end
+        setSCPEnabled(false)
     end
 end)
 
@@ -803,6 +814,81 @@ if espEnabled then scanTraps() end
 -- ========================
 -- END ESP TRAP
 -- ========================
+
+-- SCP ESP ikut ESP Player
+local SCP_COLOR = Color3.fromRGB(150, 0, 255)
+local function isSCPObject(obj)
+    if not (obj:IsA("Model") or obj:IsA("BasePart")) then return false end
+    local n = string.lower(obj.Name)
+    return n:match("^scp%d*$") ~= nil or obj:GetAttribute("Cured") == 3
+end
+local function applySCPHighlight(obj)
+    if not obj or not obj.Parent then return end
+    local h = scpHighlights[obj]
+    if not h or not h.Parent then
+        h = Instance.new("Highlight")
+        h.Name = "HANGMA_SCPESP"; h.Adornee = obj
+        h.FillTransparency = 0.45; h.OutlineTransparency = 0
+        h.FillColor = SCP_COLOR; h.OutlineColor = SCP_COLOR
+        h.Parent = obj; scpHighlights[obj] = h
+    end
+    h.Enabled = espEnabled
+end
+local function removeSCPHighlight(obj)
+    local h = scpHighlights[obj]
+    if h then pcall(function() h:Destroy() end) end
+    scpHighlights[obj] = nil
+end
+local function scanSCPs()
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if isSCPObject(obj) then applySCPHighlight(obj) end
+    end
+end
+local function setSCPEnabled(state)
+    for obj, h in pairs(scpHighlights) do
+        if h and h.Parent then h.Enabled = state else scpHighlights[obj] = nil end
+    end
+end
+workspace.DescendantAdded:Connect(function(obj)
+    if espEnabled and isSCPObject(obj) then task.defer(function() applySCPHighlight(obj) end) end
+end)
+workspace.DescendantRemoving:Connect(function(obj)
+    if scpHighlights[obj] then removeSCPHighlight(obj) end
+end)
+
+local function updateKillerDistance()
+    local myChar = LocalPlayer.Character
+    local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character then
+            local root = p.Character:FindFirstChild("HumanoidRootPart")
+            local redESP = p.Character:FindFirstChild("ESPHighlight")
+            local isRedKiller = redESP and redESP.Enabled and redESP.FillColor == C.red
+            local bb = root and root:FindFirstChild("HANGMA_KillerDistance")
+            if espEnabled and isRedKiller and root and myRoot then
+                if not bb then
+                    bb = Instance.new("BillboardGui"); bb.Name = "HANGMA_KillerDistance"
+                    bb.Size = UDim2.new(0, 120, 0, 18); bb.StudsOffset = Vector3.new(0, 3.2, 0)
+                    bb.AlwaysOnTop = true; bb.MaxDistance = 1000000; bb.Adornee = root; bb.Parent = root
+                    local label = Instance.new("TextLabel"); label.Name = "Distance"
+                    label.Size = UDim2.new(1, 0, 1, 0); label.BackgroundTransparency = 1
+                    label.Font = Enum.Font.GothamBold; label.TextSize = 11
+                    label.TextStrokeTransparency = 0; label.TextStrokeColor3 = Color3.new(0, 0, 0); label.TextXAlignment = Enum.TextXAlignment.Center; label.Parent = bb
+                end
+                local label = bb:FindFirstChild("Distance")
+                if label then
+                    local distance = math.round((root.Position - myRoot.Position).Magnitude)
+                    label.Text = string.format("[%d meters]", distance)
+                    label.TextColor3 = Color3.fromRGB(255, 255, 255)
+                end
+            elseif bb then
+                bb:Destroy()
+            end
+        end
+    end
+end
+
+if espEnabled then scanSCPs() end
 
 createSection(VisualFrame, "FOV", 281)
 local updateFOVUI = createToggle(VisualFrame, "◎", "Pengubah FOV", 306, fovEnabled, function(v)
@@ -1425,6 +1511,8 @@ local function resetConfig()
     clearAllAnimationArrowLines()
     espPallet = false
     espGenerator = false
+    setSCPEnabled(false)
+    for obj in pairs(scpHighlights) do removeSCPHighlight(obj) end
     if not aimZoomActive then
         pcall(function() Camera.FieldOfView = defaultFOV end)
     end
@@ -1559,6 +1647,7 @@ RunService.RenderStepped:Connect(function()
     CrosshairGUI.Visible = crosshairEnabled
 
     pcall(updateObjectESP)
+    pcall(updateKillerDistance)
     pcall(updateAnimationArrowESP)
 
     if espEnabled then
@@ -1578,6 +1667,38 @@ RunService.RenderStepped:Connect(function()
 end)
 
 -- ========================
+-- PANIC KEY (PC): snapshot satu kali, aman terhadap spam PageUp/PageDown
+local panicActive = false
+local panicSnapshot = nil
+local function setPanicFeatureState(state)
+    espEnabled = state.espEnabled; arrowVeilEnabled = state.arrowVeilEnabled
+    espPallet = state.espPallet; espGenerator = state.espGenerator
+    fovEnabled = state.fovEnabled; crosshairEnabled = state.crosshairEnabled
+    fullBrightEnabled = state.fullBrightEnabled
+    skillcheckEnabled = state.skillcheckEnabled
+    skillcheckNotPerfectEnabled = state.skillcheckNotPerfectEnabled
+    if not state.fovEnabled and not aimZoomActive then pcall(function() Camera.FieldOfView = defaultFOV end) end
+    applyFullBright(fullBrightEnabled)
+    updateESPUI(espEnabled); updateAnimationArrowUI(arrowVeilEnabled)
+    updateESPPalletUI(espPallet); updateESPGeneratorUI(espGenerator)
+    updateFOVUI(fovEnabled); updateCrosshairUI(crosshairEnabled)
+    updateFullBrightUI(fullBrightEnabled); updateSkillcheckUI(skillcheckEnabled)
+    updateSkillcheckNotPerfectUI(skillcheckNotPerfectEnabled)
+    if espEnabled then scanTraps(); scanSCPs(); setSCPEnabled(true) else setSCPEnabled(false) end
+    saveConfig()
+end
+local function panicDisable()
+    if panicActive then return end
+    panicSnapshot = {espEnabled=espEnabled, arrowVeilEnabled=arrowVeilEnabled, espPallet=espPallet, espGenerator=espGenerator, fovEnabled=fovEnabled, crosshairEnabled=crosshairEnabled, fullBrightEnabled=fullBrightEnabled, skillcheckEnabled=skillcheckEnabled, skillcheckNotPerfectEnabled=skillcheckNotPerfectEnabled, instantSkillcheckEnabled=instantSkillcheckEnabled, noSkillcheckEnabled=noSkillcheckEnabled}
+    panicActive = true
+    setPanicFeatureState({espEnabled=false, arrowVeilEnabled=false, espPallet=false, espGenerator=false, fovEnabled=false, crosshairEnabled=false, fullBrightEnabled=false, skillcheckEnabled=false, skillcheckNotPerfectEnabled=false, instantSkillcheckEnabled=false, noSkillcheckEnabled=false})
+end
+local function panicRestore()
+    if not panicActive or not panicSnapshot then return end
+    local saved = panicSnapshot; panicSnapshot = nil; panicActive = false
+    setPanicFeatureState(saved)
+end
+
 -- INPUT
 -- ========================
 UserInputService.InputBegan:Connect(function(input, processed)
@@ -1587,6 +1708,9 @@ UserInputService.InputBegan:Connect(function(input, processed)
         isRightMouseDown = true
     end
 
+    -- Panic keys selalu diprioritaskan: tidak terhalang GUI atau processed input.
+    if input.KeyCode == Enum.KeyCode.PageUp then panicDisable(); return end
+    if input.KeyCode == Enum.KeyCode.PageDown then panicRestore(); return end
     if menuVisible and isMouseOverFrame(MainFrame) then return end
     if processed then return end
 
