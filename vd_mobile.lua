@@ -723,7 +723,7 @@ local function updateKillerDistance()
                 if label then
                     local distance = math.round((root.Position - myRoot.Position).Magnitude)
                     label.Text = string.format("[%d meters]", distance)
-                    label.TextColor3 = C.white
+                    label.TextColor3 = Color3.fromRGB(255, 255, 255)
                 end
             elseif bb then
                 bb:Destroy()
