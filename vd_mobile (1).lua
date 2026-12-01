@@ -88,7 +88,6 @@ local espWindow               = cfg.espWindow
 local espHook                 = cfg.espHook
 local espGenerator            = cfg.espGenerator
 local espGate                 = cfg.espGate
-local scpHighlights             = {}
 local crosshairEnabled        = cfg.crosshairEnabled
 local fovEnabled              = cfg.fovEnabled
 local skillcheckEnabled           = cfg.skillcheckEnabled
@@ -446,13 +445,15 @@ end
 
 -- ESP state
 local IndicatorGui      = nil
+local ScreenGui, UI      = nil, nil
 local ActiveGenerators  = {}
 local LastUpdateTick    = 0
 local LastESPRefresh    = 0
 local LastFullBrightApply = 0
 
--- Trap ESP state
+-- Trap and SCP ESP state
 local trapHighlights    = {}
+local scpHighlights     = {}
 
 local function _doUnload()
     ScriptRunning = false
@@ -473,8 +474,13 @@ local function _doUnload()
         pcall(function() h:Destroy() end)
         trapHighlights[obj] = nil
     end
+    for obj, h in pairs(scpHighlights) do
+        pcall(function() h:Destroy() end)
+        scpHighlights[obj] = nil
+    end
     if IndicatorGui and IndicatorGui.Parent then IndicatorGui:Destroy() end
-    if ScreenGui    and ScreenGui.Parent    then ScreenGui:Destroy()    end
+    pcall(function() if UI then UI:Unload(); UI = nil end end)
+    if ScreenGui and ScreenGui.Parent then ScreenGui:Destroy() end
     _G.HANGMA_LOADED = nil
     print("[HANGMA] Unloaded.")
 end
@@ -659,818 +665,257 @@ local function setAllTrapEnabled(state)
     end
 end
 
--- auto-detect trap baru muncul
+local function isSCPObject(obj)
+    if not (obj:IsA("Model") or obj:IsA("BasePart")) then return false end
+    local name = string.lower(obj.Name)
+    return name:match("^scp%d*$") ~= nil or obj:GetAttribute("Cured") == 3
+end
+
+local function applySCPHighlight(obj)
+    if not obj or not obj.Parent then return end
+    local highlight = scpHighlights[obj]
+    if not highlight or not highlight.Parent then
+        highlight = Instance.new("Highlight")
+        highlight.Name = "HANGMA_SCPESP"
+        highlight.Adornee = obj
+        highlight.FillColor = Color3.fromRGB(150, 0, 255)
+        highlight.OutlineColor = highlight.FillColor
+        highlight.FillTransparency = 0.45
+        highlight.OutlineTransparency = 0
+        highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        highlight.Parent = obj
+        scpHighlights[obj] = highlight
+    end
+    highlight.Enabled = espPlayer
+end
+
+local function scanSCPs()
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if isSCPObject(obj) then applySCPHighlight(obj) end
+    end
+end
+
+local function setSCPEnabled(state)
+    for obj, highlight in pairs(scpHighlights) do
+        if highlight and highlight.Parent then
+            highlight.Enabled = state
+        else
+            scpHighlights[obj] = nil
+        end
+    end
+end
+
+-- Auto-detect trap and SCP models that appear after initial scan.
 workspace.DescendantAdded:Connect(function(obj)
     if espPlayer and isTrapObject(obj) then
         task.wait(0.1)
         applyTrapHighlight(obj)
     end
+    if espPlayer and isSCPObject(obj) then
+        task.defer(function()
+            if ScriptRunning and espPlayer and obj.Parent then applySCPHighlight(obj) end
+        end)
+    end
 end)
 
 workspace.DescendantRemoving:Connect(function(obj)
-    if trapHighlights[obj] then
-        removeTrapHighlight(obj)
-    end
+    if trapHighlights[obj] then removeTrapHighlight(obj) end
+    if scpHighlights[obj] then scpHighlights[obj] = nil end
 end)
 
--- SCP ESP otomatis ikut ESP Player
-local function isSCPObject(obj)
-    if not (obj:IsA("Model") or obj:IsA("BasePart")) then return false end
-    local n = string.lower(obj.Name)
-    return n:match("^scp%d*$") ~= nil or obj:GetAttribute("Cured") == 3
-end
-local function applySCPHighlight(obj)
-    if not obj or not obj.Parent then return end
-    local h = scpHighlights[obj]
-    if not h or not h.Parent then
-        h = Instance.new("Highlight"); h.Name = "HANGMA_SCPESP"; h.Adornee = obj
-        h.FillColor = Color3.fromRGB(150, 0, 255); h.OutlineColor = h.FillColor
-        h.FillTransparency = 0.45; h.OutlineTransparency = 0; h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-        h.Parent = obj; scpHighlights[obj] = h
-    end
-    h.Enabled = espPlayer
-end
-local function scanSCPs()
-    for _, obj in ipairs(workspace:GetDescendants()) do if isSCPObject(obj) then applySCPHighlight(obj) end end
-end
-local function setSCPEnabled(state)
-    for obj, h in pairs(scpHighlights) do if h and h.Parent then h.Enabled = state else scpHighlights[obj] = nil end end
-end
-workspace.DescendantAdded:Connect(function(obj)
-    if espPlayer and isSCPObject(obj) then task.defer(function() applySCPHighlight(obj) end) end
+-- ========================
+-- UI LIBRARY + FEATURE CONTROLS
+-- ========================
+local UI_SOURCE_URL = "https://raw.githubusercontent.com/xDTaraZz/Roblox-Scripts/refs/heads/main/ui.lua"
+local uiOk, uiResult = pcall(function()
+    return loadstring(game:HttpGet(UI_SOURCE_URL))()
 end)
-workspace.DescendantRemoving:Connect(function(obj) if scpHighlights[obj] then scpHighlights[obj] = nil end end)
+if not uiOk or type(uiResult) ~= "table" then
+    _G.HANGMA_LOADED = nil
+    error("[HANGMA] Gagal memuat UI library: " .. tostring(uiResult), 0)
+end
+UI = uiResult
 
-local function updateKillerDistance()
-    local myChar = LocalPlayer.Character
-    local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LocalPlayer and p.Character then
-            local root = p.Character:FindFirstChild("HumanoidRootPart")
-            local redESP = p.Character:FindFirstChild("H")
-            local isRedKiller = redESP and redESP.Enabled and redESP.FillColor == ESPColors.Killer
-            local bb = root and root:FindFirstChild("HANGMA_KillerDistance")
-            if espPlayer and isRedKiller and root and myRoot then
-                if not bb then
-                    bb = Instance.new("BillboardGui"); bb.Name = "HANGMA_KillerDistance"
-                    bb.Size = UDim2.new(0, 120, 0, 18); bb.StudsOffset = Vector3.new(0, 3.2, 0)
-                    bb.AlwaysOnTop = true; bb.MaxDistance = 1000000; bb.Adornee = root; bb.Parent = root
-                    local label = Instance.new("TextLabel"); label.Name = "Distance"
-                    label.Size = UDim2.new(1, 0, 1, 0); label.BackgroundTransparency = 1
-                    label.Font = FONT_HEAD; label.TextSize = 11
-                    label.TextStrokeTransparency = 0; label.TextStrokeColor3 = Color3.new(0, 0, 0); label.TextXAlignment = Enum.TextXAlignment.Center; label.Parent = bb
-                end
-                local label = bb:FindFirstChild("Distance")
-                if label then
-                    local distance = math.round((root.Position - myRoot.Position).Magnitude)
-                    label.Text = string.format("[%d meters]", distance)
-                    label.TextColor3 = Color3.fromRGB(255, 255, 255)
-                end
-            elseif bb then
-                bb:Destroy()
-            end
-        end
-    end
+local window = UI:CreateWindow({
+    Title = "CUKY PUQY",
+    SubTitle = "Mobile + Delta Compatible",
+    Theme = "Dark",
+    Language = "EN",
+    Layout = isMobile and "Mobile" or "Desktop",
+    MenuKey = "RightControl",
+    Intro = false,
+    Watermark = false,
+    ConfigFolder = "HANGMA_UI",
+})
+
+-- The library's minimize control normally collapses to a thin top bar.
+-- Override that action to hide the entire window instead; the float button
+-- or Right Control can reopen it.
+window.SetMinimized = function(self, minimized)
+    self:SetVisible(not minimized)
 end
 
--- ========================
--- GUI SETUP
--- ========================
+-- A separate, non-interactive overlay is kept for the crosshair and hidden
+-- briefly while synthetic touch input is sent to the game's action button.
 if CoreGui:FindFirstChild("CUKY_PUQY_GUI") then
     CoreGui:FindFirstChild("CUKY_PUQY_GUI"):Destroy()
 end
-
-local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name           = "CUKY_PUQY_GUI"
-ScreenGui.Parent         = CoreGui
-ScreenGui.ResetOnSpawn   = false
-ScreenGui.DisplayOrder   = 999
+ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "CUKY_PUQY_GUI"
+ScreenGui.Parent = CoreGui
+ScreenGui.ResetOnSpawn = false
+ScreenGui.DisplayOrder = 999
 ScreenGui.IgnoreGuiInset = true
 
--- External image URLs are resolved to executor custom assets when supported.
--- If the executor blocks downloads, the text fallback remains visible and the UI still works.
-local MENU_LOGO_URL = "https://i.ibb.co.com/HDxwfDRR/photo-2026-11-20-21-51-15.jpg"
-local MINIMIZED_LOGO_URL = "https://i.ibb.co.com/PZyLNGKh/photo-2026-11-20-21-51-11.jpg"
-local function resolveCustomImage(url, filename)
-    local getAsset = getcustomasset or getsynasset
-    local requestFn = request or http_request or (syn and syn.request)
-    if type(getAsset) ~= "function" or type(requestFn) ~= "function" or type(writefile) ~= "function" then
-        return nil
-    end
-    local path = "CUKY_PUQY_" .. filename .. ".jpg"
-    local okFile = pcall(function() return isfile(path) end)
-    if not okFile or not isfile(path) then
-        local okReq, response = pcall(function()
-            return requestFn({Url = url, Method = "GET"})
-        end)
-        if okReq and response and response.Body then
-            pcall(function() writefile(path, response.Body) end)
-        end
-    end
-    local okAsset, asset = pcall(function() return getAsset(path) end)
-    return okAsset and asset or nil
-end
+local FONT_HEAD = Enum.Font.GothamMedium
 
-local C = {
-    -- Palet charcoal dengan aksen abu-biru yang lebih redup.
-    bg        = Color3.fromRGB(8,   9,   12),
-    panel     = Color3.fromRGB(14,  16,  20),
-    card      = Color3.fromRGB(23,  26,  32),
-    border    = Color3.fromRGB(58,  68,  78),
-    accent    = Color3.fromRGB(112, 184, 172),
-    accentDim = Color3.fromRGB(31,  51,  54),
-    red       = Color3.fromRGB(205, 112, 120),
-    green     = Color3.fromRGB(143, 190, 154),
-    text      = Color3.fromRGB(232, 235, 240),
-    subtext   = Color3.fromRGB(145, 152, 164),
-    off       = Color3.fromRGB(48,  53,  63),
-    white     = Color3.fromRGB(235, 238, 243),
-    orange    = Color3.fromRGB(198, 157, 105),
-    on        = Color3.fromRGB(58,  145, 118),
-}
+local survivorTab = window:AddTab("SURVIVOR", "star", "Fitur Survivor")
+local skillGroup = survivorTab:AddLeftGroupbox("SKILLCHECK", "star")
+skillGroup:AddLabel("Fitur otomatis saat skillcheck muncul.")
+local skillPerfectOption = skillGroup:AddToggle("HangmaSkillcheckPerfect", {
+    Text = "Skillcheck Sempurna",
+    Default = cfg.skillcheckEnabled,
+    Callback = function(v)
+        skillcheckEnabled = v
+        saveAll()
+    end,
+})
+local skillAutoGenOption = skillGroup:AddToggle("HangmaSkillcheckAutoGen", {
+    Text = "Auto Gen (Not Perfect)",
+    Default = cfg.skillcheckNotPerfectEnabled,
+    Callback = function(v)
+        skillcheckNotPerfectEnabled = v
+        saveAll()
+    end,
+})
+local updateSkillcheckUI = function(v) skillPerfectOption:SetValue(v) end
+local updateSkillcheckNotPerfectUI = function(v) skillAutoGenOption:SetValue(v) end
 
-local FONT_BRAND = Enum.Font.GothamBold
-local FONT_HEAD  = Enum.Font.GothamMedium
-local FONT_BODY  = Enum.Font.Gotham
-
-local function addStroke(parent, color, thickness)
-    local s = Instance.new("UIStroke")
-    s.Color     = color or C.border
-    s.Thickness = thickness or 1
-    s.Parent    = parent
-    return s
-end
-
-local function addCorner(parent, radius)
-    local c = Instance.new("UICorner")
-    c.CornerRadius = UDim.new(0, radius or 10)
-    c.Parent = parent
-    return c
-end
-
-local function addGradient(parent, c0, c1, rotation)
-    local g = Instance.new("UIGradient")
-    g.Color    = ColorSequence.new(c0, c1)
-    g.Rotation = rotation or 90
-    g.Parent   = parent
-    return g
-end
-
-local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(390, 800)
-local FRAME_W = isMobile and math.min(430, math.max(320, viewport.X - 24)) or 520
-local FRAME_H = isMobile and math.min(360, math.max(280, math.floor(viewport.Y * 0.45))) or 360
-local SIDE_W  = isMobile and 112 or 136
-
-local TOGGLE_H  = isMobile and 58 or 52
-local TOGGLE_W  = isMobile and 50 or 54
-local TOGGLE_SH = 23
-local TOGGLE_CR = 12
-local CIRCLE_SZ = isMobile and 18 or 18
-local CIRCLE_CR = 9
-local ICON_SZ   = isMobile and 16 or 15
-local LABEL_SZ  = isMobile and 12 or 12
-
--- ========================
--- MAIN FRAME
--- ========================
-local MainFrame = Instance.new("Frame")
-MainFrame.Name              = "MainFrame"
-MainFrame.Parent            = ScreenGui
-MainFrame.BackgroundColor3  = C.bg
-MainFrame.BorderSizePixel   = 0
-MainFrame.Position          = UDim2.new(0.5, -FRAME_W/2, 0.5, -FRAME_H/2)
-MainFrame.Size              = UDim2.new(0, FRAME_W, 0, FRAME_H)
-MainFrame.Active            = true
-MainFrame.Draggable         = not isMobile
-MainFrame.ClipsDescendants  = true
-addCorner(MainFrame, 12)
-local mainStroke = addStroke(MainFrame, C.border, 1.25)
-mainStroke.Transparency = 0.18
-addGradient(MainFrame, Color3.fromRGB(20, 23, 29), Color3.fromRGB(8, 9, 12), 90)
-
--- ========================
--- SIDEBAR
--- ========================
-local Sidebar = Instance.new("Frame")
-Sidebar.Name             = "Sidebar"
-Sidebar.Parent           = MainFrame
-Sidebar.BackgroundColor3 = C.panel
-Sidebar.BorderSizePixel  = 0
-Sidebar.Size             = UDim2.new(0, SIDE_W, 1, 0)
-local sidebarStroke = addStroke(Sidebar, C.border, 1)
-sidebarStroke.Transparency = 0.35
-
-local Logo = Instance.new("TextLabel")
-Logo.Parent                 = Sidebar
-Logo.BackgroundTransparency = 1
-Logo.Position               = UDim2.new(0, 4, 0, 59)
-Logo.Size                   = UDim2.new(1, -8, 0, 22)
-Logo.Font                   = FONT_BRAND
-Logo.Text                   = "CUKY PUQY"
-Logo.TextColor3             = C.accent
-Logo.TextSize               = isMobile and 12 or 18
-Logo.TextXAlignment         = Enum.TextXAlignment.Center
-
-local MenuLogo = Instance.new("ImageLabel")
-MenuLogo.Name = "MenuLogo"
-MenuLogo.Parent = Sidebar
-MenuLogo.BackgroundColor3 = C.card
-MenuLogo.BorderSizePixel = 0
-MenuLogo.ImageColor3 = C.white
-MenuLogo.Position = UDim2.new(0.5, -24, 0, 8)
-MenuLogo.Size = UDim2.new(0, 48, 0, 48)
-MenuLogo.ScaleType = Enum.ScaleType.Crop
-MenuLogo.ZIndex = 3
-addCorner(MenuLogo, 24)
-local menuAsset = resolveCustomImage(MENU_LOGO_URL, "menu_v2")
-if menuAsset then
-    MenuLogo.Image = menuAsset
-end
-
-local TabContainer = Instance.new("Frame")
-TabContainer.Parent                 = Sidebar
-TabContainer.BackgroundTransparency = 1
-local SearchBox = Instance.new("TextBox")
-SearchBox.Name = "SearchFeature"
-SearchBox.Parent = Sidebar
-SearchBox.BackgroundColor3 = C.card
-SearchBox.BorderSizePixel = 0
-SearchBox.Position = UDim2.new(0, 9, 0, 91)
-SearchBox.Size = UDim2.new(1, -18, 0, 30)
-SearchBox.Font = Enum.Font.Gotham
-SearchBox.Text = ""
-SearchBox.PlaceholderText = "Search feature..."
-SearchBox.PlaceholderColor3 = C.subtext
-SearchBox.TextColor3 = C.white
-SearchBox.TextSize = 9
-SearchBox.ClearTextOnFocus = false
-SearchBox.ZIndex = 4
-addCorner(SearchBox, 5)
-local searchStroke = addStroke(SearchBox, C.border, 1); searchStroke.Transparency = 0.45
-
-local SidebarDivider = Instance.new("Frame")
-SidebarDivider.Name = "SidebarDivider"
-SidebarDivider.Parent = Sidebar
-SidebarDivider.BackgroundColor3 = C.border
-SidebarDivider.BorderSizePixel = 0
-SidebarDivider.Position = UDim2.new(0, 10, 0, 82)
-SidebarDivider.Size = UDim2.new(1, -20, 0, 1)
-
-TabContainer.Position               = UDim2.new(0, 9, 0, 128)
-TabContainer.Size                   = UDim2.new(1, -18, 1, -136)
-local TabListLayout = Instance.new("UIListLayout")
-TabListLayout.Parent  = TabContainer
-TabListLayout.Padding = UDim.new(0, 8)
-
--- ========================
--- CONTENT AREA
--- ========================
-local ContentArea = Instance.new("Frame")
-ContentArea.Name                   = "ContentArea"
-ContentArea.Parent                 = MainFrame
-ContentArea.BackgroundTransparency = 1
-ContentArea.Position               = UDim2.new(0, SIDE_W, 0, 34)
-ContentArea.Size                   = UDim2.new(1, -SIDE_W, 1, -34)
-
-local WindowTitle = Instance.new("TextLabel")
-WindowTitle.Name = "WindowTitle"
-WindowTitle.Parent = MainFrame
-WindowTitle.BackgroundTransparency = 1
-WindowTitle.Position = UDim2.new(0, SIDE_W + 12, 0, 5)
-WindowTitle.Size = UDim2.new(1, -(SIDE_W + 66), 0, 22)
-WindowTitle.Font = FONT_HEAD
-WindowTitle.Text = "CUKY PUQY"
-WindowTitle.TextColor3 = C.white
-WindowTitle.TextSize = isMobile and 13 or 14
-WindowTitle.TextXAlignment = Enum.TextXAlignment.Left
-local WindowLine = Instance.new("Frame")
-WindowLine.Parent = MainFrame
-WindowLine.BackgroundColor3 = C.border
-WindowLine.BorderSizePixel = 0
-WindowLine.Position = UDim2.new(0, SIDE_W + 12, 0, 31)
-WindowLine.Size = UDim2.new(1, -(SIDE_W + 24), 0, 1)
-
--- ========================
--- doMinimize
--- ========================
-local minimized = false
-local fullSize  = UDim2.new(0, FRAME_W, 0, FRAME_H)
-local tweenInfo = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-local CircleBtn
-
-local function doMinimize()
-    minimized = not minimized
-    if minimized then
-        local mpos = MainFrame.Position
-        TweenService:Create(MainFrame, tweenInfo, { Size = UDim2.new(0, FRAME_W, 0, 0) }):Play()
-        task.delay(0.2, function()
-            if minimized then
-                MainFrame.Visible  = false
-                CircleBtn.Position = UDim2.new(mpos.X.Scale, mpos.X.Offset, mpos.Y.Scale, mpos.Y.Offset)
-                CircleBtn.Visible  = true
-            end
-        end)
-    else
-        CircleBtn.Visible  = false
-        local cpos         = CircleBtn.Position
-        MainFrame.Position = UDim2.new(cpos.X.Scale, cpos.X.Offset, cpos.Y.Scale, cpos.Y.Offset)
-        MainFrame.Size     = UDim2.new(0, FRAME_W, 0, 0)
-        MainFrame.Visible  = true
-        TweenService:Create(MainFrame, tweenInfo, { Size = fullSize }):Play()
-    end
-end
-
--- ========================
--- CIRCLE BTN
--- ========================
-CircleBtn = Instance.new("TextButton")
-CircleBtn.Name             = "CircleBtn"
-CircleBtn.Parent           = ScreenGui
-CircleBtn.BackgroundColor3 = C.bg
-CircleBtn.Position         = UDim2.new(0, 12, 0, 12)
-CircleBtn.Size             = UDim2.new(0, isMobile and 60 or 50, 0, isMobile and 60 or 50)
-CircleBtn.Font             = FONT_BRAND
-CircleBtn.Text             = "C"
-CircleBtn.TextColor3       = C.white
-CircleBtn.TextSize         = isMobile and 24 or 20
-CircleBtn.ZIndex           = 20
-CircleBtn.AutoButtonColor  = false
-CircleBtn.Visible          = false
-addCorner(CircleBtn, isMobile and 30 or 25)
-addStroke(CircleBtn, C.white, 2)
-local MinimizedLogo = Instance.new("ImageLabel")
-MinimizedLogo.Name = "ChromeHeartLogo"
-MinimizedLogo.Parent = CircleBtn
-MinimizedLogo.BackgroundTransparency = 1
-MinimizedLogo.Size = UDim2.new(1, -8, 1, -8)
-MinimizedLogo.Position = UDim2.new(0, 4, 0, 4)
-MinimizedLogo.ScaleType = Enum.ScaleType.Crop
-MinimizedLogo.ZIndex = 21
-local minimizedAsset = resolveCustomImage(MINIMIZED_LOGO_URL, "minimized")
-if minimizedAsset then
-    MinimizedLogo.Image = minimizedAsset
-    CircleBtn.Text = ""
-    addCorner(MinimizedLogo, isMobile and 26 or 21)
-end
-
-do
-    local drag, dstart, dpos, didMove = false, nil, nil, false
-    local THRESHOLD = 10
-    CircleBtn.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.Touch
-        or input.UserInputType == Enum.UserInputType.MouseButton1 then
-            drag = true; didMove = false
-            dstart = input.Position; dpos = CircleBtn.Position
-        end
-    end)
-    CircleBtn.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.Touch
-        or input.UserInputType == Enum.UserInputType.MouseButton1 then
-            drag = false
-            if not didMove then doMinimize() end
-            didMove = false
-        end
-    end)
-    UserInputService.InputChanged:Connect(function(input)
-        if drag and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
-            if not dstart then return end
-            local delta = input.Position - dstart
-            if math.abs(delta.X) > THRESHOLD or math.abs(delta.Y) > THRESHOLD then didMove = true end
-            if didMove then
-                CircleBtn.Position = UDim2.new(dpos.X.Scale, dpos.X.Offset + delta.X, dpos.Y.Scale, dpos.Y.Offset + delta.Y)
-            end
-        end
-    end)
-end
-
--- ========================
--- MIN BUTTON
--- ========================
-local MinBtn = Instance.new("TextButton")
-MinBtn.Name             = "MinBtn"
-MinBtn.Parent           = MainFrame
-MinBtn.BackgroundColor3 = C.bg
-MinBtn.Position         = UDim2.new(1, isMobile and -46 or -42, 0, 4)
-MinBtn.Size             = UDim2.new(0, isMobile and 40 or 36, 0, isMobile and 40 or 36)
-MinBtn.Font             = FONT_BRAND
-MinBtn.Text             = "−"
-MinBtn.TextColor3       = C.white
-MinBtn.TextSize         = 22
-MinBtn.ZIndex           = 15
-MinBtn.AutoButtonColor  = false
-addCorner(MinBtn, isMobile and 20 or 18)
-addStroke(MinBtn, C.white, 1.5)
-MinBtn.Activated:Connect(doMinimize)
-
--- ========================
--- DRAG MAIN FRAME (mobile)
--- ========================
-if isMobile then
-    local drag, dstart, dpos
-    MainFrame.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.Touch then
-            local p = input.Position
-            local top = MainFrame.AbsolutePosition
-            local size = MainFrame.AbsoluteSize
-            local inHeader = p.Y <= top.Y + 48 and p.X < top.X + size.X - 58
-            if inHeader then
-                drag = true; dstart = p; dpos = MainFrame.Position
-            end
-        end
-    end)
-    MainFrame.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.Touch then drag = false end
-    end)
-    UserInputService.InputChanged:Connect(function(input)
-        if drag and input.UserInputType == Enum.UserInputType.Touch then
-            local delta = input.Position - dstart
-            MainFrame.Position = UDim2.new(dpos.X.Scale, dpos.X.Offset + delta.X, dpos.Y.Scale, dpos.Y.Offset + delta.Y)
-        end
-    end)
-end
-
--- ========================
--- TAB FRAMES
--- ========================
-local function createTabFrame(name)
-    local f = Instance.new("ScrollingFrame")
-    f.Name                   = name .. "Frame"
-    f.Parent                 = ContentArea
-    f.BackgroundTransparency = 1
-    f.BorderSizePixel        = 0
-    f.Size                   = UDim2.new(1, 0, 1, 0)
-    f.ScrollBarThickness     = isMobile and 3 or 2
-    f.ScrollBarImageColor3   = C.accent
-    f.Visible                = false
-    f.CanvasSize             = UDim2.new(0, 0, 0, 0)
-    f.AutomaticCanvasSize     = Enum.AutomaticSize.Y
-    f.ScrollingEnabled       = true
-    local pad = Instance.new("UIPadding")
-    pad.Parent = f
-    pad.PaddingLeft = UDim.new(0, 12)
-    pad.PaddingRight = UDim.new(0, 12)
-    pad.PaddingTop = UDim.new(0, 12)
-    pad.PaddingBottom = UDim.new(0, 14)
-    return f
-end
-
-local OthersFrame   = createTabFrame("Others")
-local SurvivorFrame = createTabFrame("Survivor")
-local ESPFrame      = createTabFrame("ESP")
-
-local tabs = {
-    { name = "SURVIVOR", frame = SurvivorFrame },
-    { name = "ESP",      frame = ESPFrame      },
-    { name = "LAINNYA",  frame = OthersFrame   },
-}
-
-local function showTab(name)
-    for _, t in pairs(tabs) do t.frame.Visible = (t.name == name) end
-end
-
-for _, t in pairs(tabs) do
-    local btn = Instance.new("TextButton")
-    btn.Parent           = TabContainer
-    btn.BackgroundColor3 = C.card
-    btn.Size             = UDim2.new(1, 0, 0, isMobile and 38 or 36)
-    btn.Font             = Enum.Font.GothamMedium
-    btn.Text             = t.name
-    btn.TextColor3       = C.subtext
-    btn.TextSize         = isMobile and 10 or 11
-    btn.TextStrokeTransparency = 1
-    btn.AutoButtonColor  = false
-    addCorner(btn, 9)
-    local tabStroke = addStroke(btn, C.border, 1)
-    tabStroke.Transparency = 0.42
-    local function onTab()
-        showTab(t.name)
-        for _, other in pairs(TabContainer:GetChildren()) do
-            if other:IsA("TextButton") then
-                other.TextColor3 = C.subtext
-                other.BackgroundColor3 = C.card
-                local otherStroke = other:FindFirstChildOfClass("UIStroke")
-                if otherStroke then
-                    otherStroke.Color = C.border
-                    otherStroke.Transparency = 0.42
+local espTab = window:AddTab("ESP", "eye", "Player dan objek")
+local playerGroup = espTab:AddLeftGroupbox("ESP PLAYER", "eye")
+playerGroup:AddLabel("Trap dan SCP ESP otomatis bersama Player ESP.")
+local espPlayerOption = playerGroup:AddToggle("HangmaEspPlayer", {
+    Text = "Player + Trap + SCP Highlight",
+    Default = cfg.espPlayer,
+    Callback = function(v)
+        espPlayer = v
+        saveAll()
+        if v then
+            scanTraps()
+            scanSCPs()
+            setSCPEnabled(true)
+            setAllTrapEnabled(true)
+        else
+            setAllTrapEnabled(false)
+            setSCPEnabled(false)
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= LocalPlayer and p.Character then
+                    local h = p.Character:FindFirstChild("H")
+                    if h then h.Enabled = false end
                 end
             end
-        end
-        btn.TextColor3 = C.white
-        btn.BackgroundColor3 = C.accentDim
-        tabStroke.Color = C.accent
-        tabStroke.Transparency = 0.12
-    end
-    btn.Activated:Connect(onTab)
-    if t.name == "SURVIVOR" then
-        btn.TextColor3 = C.white
-        btn.BackgroundColor3 = C.accentDim
-        tabStroke.Color = C.accent
-        tabStroke.Transparency = 0.12
-    end
-end
-
--- ========================
--- UI HELPERS
--- ========================
-local function createCard(parent, yOffset, height)
-    local card = Instance.new("Frame")
-    card.Parent = parent; card.BackgroundColor3 = C.card
-    card.BorderSizePixel = 0
-    card.Position = UDim2.new(0, 0, 0, yOffset)
-    card.Size = UDim2.new(1, 0, 0, height)
-    addCorner(card, isMobile and 13 or 12)
-    local cardStroke = addStroke(card, C.border, 1)
-    cardStroke.Transparency = 0.18
-    addGradient(card, Color3.fromRGB(27, 31, 38), Color3.fromRGB(19, 22, 28), 90)
-    return card
-end
-
-local function createToggle(parent, icon, text, yOffset, default, callback)
-    local card = createCard(parent, yOffset, TOGGLE_H)
-    local hitArea = Instance.new("TextButton")
-    hitArea.Parent = card; hitArea.BackgroundTransparency = 1
-    hitArea.Size = UDim2.new(1, 0, 1, 0); hitArea.Text = ""
-    hitArea.AutoButtonColor = false; hitArea.ZIndex = 2
-
-    local iconLbl = Instance.new("TextLabel")
-    iconLbl.Parent = card; iconLbl.BackgroundTransparency = 1
-    iconLbl.Position = UDim2.new(0, 10, 0, 0); iconLbl.Size = UDim2.new(0, 28, 1, 0)
-    iconLbl.Font = Enum.Font.GothamBold
-    iconLbl.Text = icon
-    iconLbl.TextColor3 = C.subtext
-    iconLbl.TextSize = ICON_SZ
-    iconLbl.TextXAlignment = Enum.TextXAlignment.Center
-    iconLbl.TextYAlignment = Enum.TextYAlignment.Center
-
-    local label = Instance.new("TextLabel")
-    label.Parent = card; label.BackgroundTransparency = 1
-    label.Position = UDim2.new(0, 44, 0, 0)
-    label.Size = UDim2.new(1, -(TOGGLE_W + 66), 1, 0)
-    label.Font = Enum.Font.GothamMedium
-    label.Text = text
-    label.TextWrapped = false
-    label.TextTruncate = Enum.TextTruncate.AtEnd
-    label.TextColor3 = C.text
-    label.TextSize = LABEL_SZ
-    label.TextXAlignment = Enum.TextXAlignment.Left
-    label.TextYAlignment = Enum.TextYAlignment.Center
-
-    local switchBg = Instance.new("Frame")
-    switchBg.Parent = card; switchBg.BackgroundColor3 = default and C.on or C.off
-    switchBg.Position = UDim2.new(1, -(TOGGLE_W + 12), 0.5, -(TOGGLE_SH / 2))
-    switchBg.Size = UDim2.new(0, TOGGLE_W, 0, TOGGLE_SH)
-    switchBg.ZIndex = 3; addCorner(switchBg, TOGGLE_CR)
-
-    local knob = Instance.new("Frame")
-    knob.Parent = switchBg; knob.BackgroundColor3 = C.white
-    knob.Size = UDim2.new(0, CIRCLE_SZ, 0, CIRCLE_SZ)
-    knob.Position = default
-        and UDim2.new(1, -(CIRCLE_SZ + 4), 0.5, -(CIRCLE_SZ / 2))
-        or  UDim2.new(0, 4, 0.5, -(CIRCLE_SZ / 2))
-    knob.ZIndex = 4; addCorner(knob, CIRCLE_CR)
-
-    local badge = Instance.new("TextLabel")
-    badge.Parent = card; badge.BackgroundTransparency = 1
-    badge.Position = UDim2.new(1, -(TOGGLE_W + 12), 1, -15)
-    badge.Size = UDim2.new(0, TOGGLE_W, 0, 12)
-    badge.Visible = false
-    badge.Font = FONT_HEAD
-    badge.Text = default and "ON" or "OFF"
-    badge.TextColor3 = default and C.on or C.subtext
-    badge.TextSize = isMobile and 10 or 9
-    badge.TextXAlignment = Enum.TextXAlignment.Center
-    badge.TextYAlignment = Enum.TextYAlignment.Center
-    badge.ZIndex = 4
-
-    local state = default
-    local function toggle()
-        state = not state
-        switchBg.BackgroundColor3 = state and C.on or C.off
-        badge.Text = state and "ON" or "OFF"
-        badge.TextColor3 = state and C.on or C.subtext
-        knob:TweenPosition(
-            state and UDim2.new(1, -(CIRCLE_SZ + 4), 0.5, -(CIRCLE_SZ / 2))
-                   or  UDim2.new(0, 4, 0.5, -(CIRCLE_SZ / 2)),
-            "Out", "Quad", 0.15, true)
-        local stroke = card:FindFirstChildOfClass("UIStroke")
-        if stroke then
-            stroke.Color = state and C.on or C.border
-            task.delay(0.3, function()
-                if stroke and stroke.Parent then stroke.Color = C.border end
-            end)
-        end
-        callback(state)
-    end
-    hitArea.Activated:Connect(toggle)
-    return function(v)
-        state = v
-        switchBg.BackgroundColor3 = state and C.on or C.off
-        badge.Text = state and "ON" or "OFF"
-        badge.TextColor3 = state and C.on or C.subtext
-        knob.Position = state
-            and UDim2.new(1, -(CIRCLE_SZ + 4), 0.5, -(CIRCLE_SZ / 2))
-            or  UDim2.new(0, 4, 0.5, -(CIRCLE_SZ / 2))
-    end
-end
-
-local function createLabelInput(parent, icon, text, defaultVal, yOffset, callback)
-    local card = createCard(parent, yOffset, isMobile and 56 or 42)
-    local label = Instance.new("TextLabel")
-    label.Parent = card; label.BackgroundTransparency = 1
-    label.Position = UDim2.new(0, 10, 0, 0); label.Size = UDim2.new(0.6, 0, 1, 0)
-    label.Font = FONT_BODY; label.Text = icon .. " " .. text
-    label.TextColor3 = C.text; label.TextSize = isMobile and 12 or 13
-    label.TextXAlignment = Enum.TextXAlignment.Left
-    local input = Instance.new("TextBox")
-    input.Parent = card; input.BackgroundColor3 = C.off
-    input.Position = UDim2.new(1, -84, 0.5, -(isMobile and 18 or 13))
-    input.Size = UDim2.new(0, isMobile and 70 or 64, 0, isMobile and 36 or 26)
-    input.Font = FONT_HEAD; input.Text = defaultVal
-    input.TextColor3 = C.white; input.TextSize = isMobile and 13 or 11
-    input.ClearTextOnFocus = false
-    addCorner(input, 6); addStroke(input, C.border, 1)
-    input.FocusLost:Connect(function() callback(input.Text) end)
-    return input
-end
-
-local function createSection(parent, text, yOffset)
-    local lbl = Instance.new("TextLabel")
-    lbl.Parent = parent; lbl.BackgroundTransparency = 1
-    lbl.Position = UDim2.new(0, 4, 0, yOffset); lbl.Size = UDim2.new(1, -8, 0, 22)
-    lbl.Font = Enum.Font.GothamSemibold; lbl.Text = text
-    lbl.TextColor3 = C.accent; lbl.TextSize = isMobile and 11 or 12
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.TextYAlignment = Enum.TextYAlignment.Center
-    local line = Instance.new("Frame")
-    line.Parent = lbl; line.BackgroundColor3 = C.accent
-    line.Size = UDim2.new(0, 24, 0, 2); line.Position = UDim2.new(0, 0, 1, -1)
-    line.BorderSizePixel = 0; line.BackgroundTransparency = 0.18
-end
-
--- ========================
--- HOME TAB
--- ========================
-local BannerCard = createCard(OthersFrame, 5, 80)
-BannerCard.BackgroundColor3 = C.panel
-addGradient(BannerCard, Color3.fromRGB(34, 39, 48), Color3.fromRGB(16, 18, 23), 135)
-local BannerTitle = Instance.new("TextLabel")
-BannerTitle.Parent = BannerCard; BannerTitle.BackgroundTransparency = 1
-BannerTitle.Position = UDim2.new(0, 14, 0, 8); BannerTitle.Size = UDim2.new(1, -14, 0, 30)
-BannerTitle.Font = FONT_BRAND; BannerTitle.Text = "CUKY PUQY"
-BannerTitle.TextColor3 = C.accent; BannerTitle.TextSize = isMobile and 14 or 20
-BannerTitle.TextXAlignment = Enum.TextXAlignment.Left
-local BannerSub = Instance.new("TextLabel")
-BannerSub.Parent = BannerCard; BannerSub.BackgroundTransparency = 1
-BannerSub.Position = UDim2.new(0, 14, 0, 36); BannerSub.Size = UDim2.new(1, -14, 0, 18)
-BannerSub.Font = FONT_BODY; BannerSub.Text = "MOBILE DELTA UI"
-BannerSub.TextColor3 = C.subtext; BannerSub.TextSize = 11
-BannerSub.TextXAlignment = Enum.TextXAlignment.Left
-
-createSection(OthersFrame, "KONTROL MENU", 93)
-local keybinds = isMobile and {{ key = "CIRCLE", desc = "Buka / Tutup Menu" }}
-    or {{ key = "R-CTRL", desc = "Sembunyikan / Tampilkan Menu" }}
-for i, kb in ipairs(keybinds) do
-    local kCard = createCard(OthersFrame, 118 + (i-1)*48, 40)
-    local kLabel = Instance.new("TextLabel")
-    kLabel.Parent = kCard; kLabel.BackgroundTransparency = 1
-    kLabel.Position = UDim2.new(0, 10, 0, 0); kLabel.Size = UDim2.new(0.6, 0, 1, 0)
-    kLabel.Font = FONT_BODY; kLabel.Text = kb.desc
-    kLabel.TextColor3 = C.text; kLabel.TextSize = 11
-    kLabel.TextXAlignment = Enum.TextXAlignment.Left
-    local kBadge = Instance.new("TextLabel")
-    kBadge.Parent = kCard; kBadge.BackgroundColor3 = C.off
-    kBadge.Position = UDim2.new(1, -84, 0.5, -11); kBadge.Size = UDim2.new(0, 74, 0, 22)
-    kBadge.Font = FONT_HEAD; kBadge.Text = kb.key
-    kBadge.TextColor3 = C.accent; kBadge.TextSize = 9
-    addCorner(kBadge, 4); addStroke(kBadge, C.border, 1)
-end
-
-createSection(OthersFrame, "AUTO SAVE CONFIG", 175)
-local cfgStatusCard = createCard(OthersFrame, 200, 40)
-local cfgStatusLbl = Instance.new("TextLabel")
-cfgStatusLbl.Parent = cfgStatusCard; cfgStatusLbl.BackgroundTransparency = 1
-cfgStatusLbl.Position = UDim2.new(0, 10, 0, 0); cfgStatusLbl.Size = UDim2.new(1, -10, 1, 0)
-cfgStatusLbl.Font = FONT_BODY; cfgStatusLbl.Text = "CONFIG TERSIMPAN OTOMATIS"
-cfgStatusLbl.TextColor3 = C.green; cfgStatusLbl.TextSize = 11
-cfgStatusLbl.TextXAlignment = Enum.TextXAlignment.Left
-
-local resetCard = createCard(OthersFrame, 248, 40)
-local resetBtn = Instance.new("TextButton")
-resetBtn.Parent = resetCard; resetBtn.BackgroundTransparency = 1
-resetBtn.Size = UDim2.new(1, 0, 1, 0); resetBtn.Font = FONT_HEAD
-resetBtn.Text = "RESET CONFIG"; resetBtn.TextColor3 = C.red
-resetBtn.TextSize = 11; resetBtn.AutoButtonColor = false
-
-local unloadCard = createCard(OthersFrame, 296, 40)
-local unloadBtn  = Instance.new("TextButton")
-unloadBtn.Parent = unloadCard; unloadBtn.BackgroundTransparency = 1
-unloadBtn.Size = UDim2.new(1, 0, 1, 0); unloadBtn.Font = FONT_HEAD
-unloadBtn.Text = "UNLOAD SCRIPT"; unloadBtn.TextColor3 = C.red
-unloadBtn.TextSize = 11; unloadBtn.AutoButtonColor = false
-unloadBtn.Activated:Connect(_doUnload)
-
--- ========================
--- SURVIVOR TAB
--- ========================
-createSection(SurvivorFrame, "SKILLCHECK", 5)
-local updateSkillcheckUI = createToggle(SurvivorFrame, "✓", "Skillcheck Sempurna", 30, cfg.skillcheckEnabled, function(v)
-    skillcheckEnabled = v; saveAll()
-end)
-local updateSkillcheckNotPerfectUI = createToggle(SurvivorFrame, "✗", "Auto Gen (Not Perfect)", 30 + TOGGLE_H + 12, cfg.skillcheckNotPerfectEnabled, function(v)
-    skillcheckNotPerfectEnabled = v; saveAll()
-end)
-
--- ========================
--- VISUAL TAB — ESP per kategori
--- ========================
-local TH = TOGGLE_H
-local GAP = TH + 12
-
-createSection(ESPFrame, "ESP PLAYER", 5)
-
--- info trap — label kecil di bawah section header
-local trapInfoCard = createCard(ESPFrame, 30, 28)
-local trapInfoLbl = Instance.new("TextLabel")
-trapInfoLbl.Parent = trapInfoCard; trapInfoLbl.BackgroundTransparency = 1
-trapInfoLbl.Position = UDim2.new(0, 10, 0, 0); trapInfoLbl.Size = UDim2.new(1, -10, 1, 0)
-trapInfoLbl.Font = Enum.Font.Gotham
-trapInfoLbl.Text = "TRAP ESP OTOMATIS BERSAMA PLAYER"
-trapInfoLbl.TextColor3 = C.orange; trapInfoLbl.TextSize = isMobile and 10 or 10
-trapInfoLbl.TextXAlignment = Enum.TextXAlignment.Left
-
-local updateESPPlayerUI = createToggle(ESPFrame, "P", "Player + Trap Highlight", 66, cfg.espPlayer, function(v)
-    espPlayer = v; saveAll()
-    -- trap ikut espPlayer
-    if v then
-        scanTraps()
-        scanSCPs()
-        setSCPEnabled(true)
-        setAllTrapEnabled(true)
-    else
-        setAllTrapEnabled(false)
-        setSCPEnabled(false)
-        for _, p in ipairs(Players:GetPlayers()) do
-            if p ~= LocalPlayer and p.Character then
-                local h = p.Character:FindFirstChild("H")
-                if h then h.Enabled = false end
+            if IndicatorGui then
+                for _, c in ipairs(IndicatorGui:GetChildren()) do c:Destroy() end
             end
         end
-        if IndicatorGui then
-            for _, c in ipairs(IndicatorGui:GetChildren()) do c:Destroy() end
+    end,
+})
+local arrowVeilOption = playerGroup:AddToggle("HangmaArrowVeil", {
+    Text = "Arah Veil/Hidden",
+    Default = arrowVeilEnabled,
+    Callback = function(v)
+        arrowVeilEnabled = v
+        saveAll()
+    end,
+})
+local updateESPPlayerUI = function(v) espPlayerOption:SetValue(v) end
+local updateArrowVeilUI = function(v) arrowVeilOption:SetValue(v) end
+
+local objectGroup = espTab:AddLeftGroupbox("ESP OBJEK", "mushroom")
+local palletOption = objectGroup:AddToggle("HangmaEspPallet", {
+    Text = "Pallet", Default = cfg.espPallet,
+    Callback = function(v) espPallet = v; saveAll() end,
+})
+local windowOption = objectGroup:AddToggle("HangmaEspWindow", {
+    Text = "Window", Default = cfg.espWindow,
+    Callback = function(v) espWindow = v; saveAll() end,
+})
+local hookOption = objectGroup:AddToggle("HangmaEspHook", {
+    Text = "Hook", Default = cfg.espHook,
+    Callback = function(v) espHook = v; saveAll() end,
+})
+local generatorOption = objectGroup:AddToggle("HangmaEspGenerator", {
+    Text = "Generator", Default = cfg.espGenerator,
+    Callback = function(v) espGenerator = v; saveAll() end,
+})
+local gateOption = objectGroup:AddToggle("HangmaEspGate", {
+    Text = "Gate", Default = cfg.espGate,
+    Callback = function(v) espGate = v; saveAll() end,
+})
+local updateESPPalletUI = function(v) palletOption:SetValue(v) end
+local updateESPWindowUI = function(v) windowOption:SetValue(v) end
+local updateESPHookUI = function(v) hookOption:SetValue(v) end
+local updateESPGenUI = function(v) generatorOption:SetValue(v) end
+local updateESPGateUI = function(v) gateOption:SetValue(v) end
+
+local viewGroup = espTab:AddRightGroupbox("TAMPILAN", "eye")
+local fovOption = viewGroup:AddToggle("HangmaFov", {
+    Text = "Pengubah FOV",
+    Default = cfg.fovEnabled,
+    Callback = function(v)
+        fovEnabled = v
+        if not v and not aimZoomActive then
+            pcall(function() Camera.FieldOfView = defaultFOV end)
         end
-    end
-end)
+        saveAll()
+    end,
+})
+local updateFOVUI = function(v) fovOption:SetValue(v) end
+local fovInput = viewGroup:AddInput("HangmaTargetFov", {
+    Text = "Target FOV",
+    Description = "Masukkan nilai FOV numerik.",
+    Default = tostring(cfg.targetFOV or 100),
+    Numeric = true,
+    Finished = true,
+    Callback = function(txt)
+        targetFOV = tonumber(txt) or 100
+        saveAll()
+    end,
+})
+local crosshairOption = viewGroup:AddToggle("HangmaCrosshair", {
+    Text = "Custom Crosshair",
+    Default = cfg.crosshairEnabled,
+    Callback = function(v)
+        crosshairEnabled = v
+        saveAll()
+    end,
+})
+local updateCrosshairUI = function(v) crosshairOption:SetValue(v) end
 
-local updateArrowVeilUI = createToggle(ESPFrame, "↗", "Arah Veil/Hidden", 66 + GAP, arrowVeilEnabled, function(v)
-    arrowVeilEnabled = v
-    saveAll()
-end)
+local lightGroup = espTab:AddRightGroupbox("PENCAHAYAAN", "star")
+local fullBrightOption = lightGroup:AddToggle("HangmaFullBright", {
+    Text = "Full Bright",
+    Default = fullBrightEnabled,
+    Callback = function(v)
+        fullBrightEnabled = v
+        applyFullBright(v)
+        saveAll()
+    end,
+})
+local updateFullBrightUI = function(v) fullBrightOption:SetValue(v) end
 
-createSection(ESPFrame, "ESP OBJEK", 66 + GAP*2 + 8)
-local objBase = 66 + GAP*2 + 8 + 28
+local othersTab = window:AddTab("LAINNYA", "gear", "Pengaturan dan kontrol skrip")
+local controlGroup = othersTab:AddLeftGroupbox("KONTROL MENU", "gear")
+controlGroup:AddParagraph({
+    Title = "CUKY PUQY",
+    Content = isMobile and "Gunakan tombol melayang Cuqy Hub untuk membuka atau menyembunyikan menu." or "Gunakan Right Control untuk menyembunyikan atau menampilkan menu.",
+})
+local cfgStatusLbl = controlGroup:AddLabel("CONFIG TERSIMPAN OTOMATIS")
 
-local updateESPPalletUI = createToggle(ESPFrame, "P", "Pallet",     objBase + GAP*0, cfg.espPallet,    function(v) espPallet    = v; saveAll() end)
-local updateESPWindowUI = createToggle(ESPFrame, "W", "Window",     objBase + GAP*1, cfg.espWindow,    function(v) espWindow    = v; saveAll() end)
-local updateESPHookUI   = createToggle(ESPFrame, "H", "Hook",       objBase + GAP*2, cfg.espHook,      function(v) espHook      = v; saveAll() end)
-local updateESPGenUI    = createToggle(ESPFrame, "G", "Generator",  objBase + GAP*3, cfg.espGenerator, function(v) espGenerator = v; saveAll() end)
-local updateESPGateUI   = createToggle(ESPFrame, "E", "Gate",       objBase + GAP*4, cfg.espGate,      function(v) espGate      = v; saveAll() end)
-
-local fovBase = objBase + GAP*5 + 16
-createSection(ESPFrame, "FOV", fovBase)
-local updateFOVUI = createToggle(ESPFrame, "◎", "Pengubah FOV", fovBase + 28, cfg.fovEnabled, function(v)
-    fovEnabled = v
-    if not v and not aimZoomActive then
-        pcall(function() Camera.FieldOfView = defaultFOV end)
-    end
-    saveAll()
-end)
-local fovInput = createLabelInput(ESPFrame, "F", "Target FOV:", tostring(cfg.targetFOV or 100), fovBase + 28 + GAP + 8, function(txt)
-    targetFOV = tonumber(txt) or 100; saveAll()
-end)
-
-local xhBase = fovBase + 28 + GAP + 8 + (isMobile and 56 or 42) + 16
-createSection(ESPFrame, "CROSSHAIR", xhBase)
-local updateCrosshairUI = createToggle(ESPFrame, "+", "Custom Crosshair", xhBase + 28, cfg.crosshairEnabled, function(v)
-    crosshairEnabled = v; saveAll()
-end)
-
-local lightBase = xhBase + 28 + GAP + 12
-createSection(ESPFrame, "PENCAHAYAAN", lightBase)
-local updateFullBrightUI = createToggle(ESPFrame, "☼", "Full Bright", lightBase + 28, fullBrightEnabled, function(v)
-    fullBrightEnabled = v
-    applyFullBright(v)
-    saveAll()
-end)
-
--- ========================
--- RESET CONFIG
--- ========================
 local function doReset()
     espPlayer = false; arrowVeilEnabled = false; espPallet = false; espWindow = false
     clearAllAnimationArrowLines()
     espHook = false; espGenerator = false; espGate = false
-    setSCPEnabled(false)
-    for obj, h in pairs(scpHighlights) do pcall(function() h:Destroy() end); scpHighlights[obj] = nil end
     if not aimZoomActive then
         pcall(function() Camera.FieldOfView = defaultFOV end)
     end
@@ -1479,28 +924,40 @@ local function doReset()
     targetFOV = 100
     applyFullBright(false)
     saveAll()
-    -- clear trap highlights
     for obj in pairs(trapHighlights) do removeTrapHighlight(obj) end
+    setSCPEnabled(false)
+    for obj, h in pairs(scpHighlights) do
+        pcall(function() h:Destroy() end)
+        scpHighlights[obj] = nil
+    end
     updateESPPlayerUI(false); updateArrowVeilUI(false); updateESPPalletUI(false); updateESPWindowUI(false)
     updateESPHookUI(false); updateESPGenUI(false); updateESPGateUI(false)
     updateFOVUI(false); updateCrosshairUI(false); updateFullBrightUI(false)
     updateSkillcheckUI(false); updateSkillcheckNotPerfectUI(false)
-    fovInput.Text = "100"
-    cfgStatusLbl.Text = "CONFIG DIRESET"; cfgStatusLbl.TextColor3 = C.accent
+    fovInput:SetValue("100")
+    cfgStatusLbl:SetText("CONFIG DIRESET")
     task.delay(2, function()
-        cfgStatusLbl.Text = "CONFIG TERSIMPAN OTOMATIS"; cfgStatusLbl.TextColor3 = C.green
+        if cfgStatusLbl and UI and not UI.Unloaded then
+            cfgStatusLbl:SetText("CONFIG TERSIMPAN OTOMATIS")
+        end
     end)
 end
-resetBtn.Activated:Connect(doReset)
+
+local actionsGroup = othersTab:AddRightGroupbox("ACTIONS", "gear")
+actionsGroup:AddButton({ Text = "RESET CONFIG", Style = "Warning", Func = doReset })
+actionsGroup:AddButton({ Text = "UNLOAD SCRIPT", Style = "Danger", Func = _doUnload })
 
 -- ========================
 -- CROSSHAIR GUI
 -- ========================
 local CrosshairGUI = Instance.new("Frame")
 CrosshairGUI.Name = "CustomCrosshair"; CrosshairGUI.Parent = ScreenGui
-CrosshairGUI.BackgroundColor3 = C.red; CrosshairGUI.BorderSizePixel = 0
+CrosshairGUI.BackgroundColor3 = Color3.fromRGB(205, 112, 120); CrosshairGUI.BorderSizePixel = 0
 CrosshairGUI.Size = UDim2.new(0, 6, 0, 6); CrosshairGUI.Position = UDim2.new(0.5, -3, 0.5, -3)
-CrosshairGUI.Visible = false; addCorner(CrosshairGUI, 3)
+CrosshairGUI.Visible = false
+local crosshairCorner = Instance.new("UICorner")
+crosshairCorner.CornerRadius = UDim.new(0, 3)
+crosshairCorner.Parent = CrosshairGUI
 
 -- ========================
 -- MOBILE TOUCH
@@ -1915,7 +1372,6 @@ _MainHBConnection = RunService.Heartbeat:Connect(function()
         end
     end
     pcall(updateAnimationArrowESP)
-    pcall(updateKillerDistance)
 
     if myRoot then
         local warn = myRoot:FindFirstChild("KillerWarn")
@@ -1956,7 +1412,7 @@ UserInputService.InputBegan:Connect(function(input, processed)
         isRightMouseDown = true
     end
     if processed then return end
-    if input.KeyCode == hideMenuKey then doMinimize() end
+    -- Cuqy Hub UI handles the Right Control menu key itself.
 end)
 
 UserInputService.InputEnded:Connect(function(input)
@@ -1972,7 +1428,7 @@ end)
 -- ========================
 SetupIndicatorGui()
 RefreshObjectESP()
--- scan trap awal kalau espPlayer sudah aktif dari config
-if espPlayer then scanTraps(); scanSCPs() end
+-- scan trap and SCP at startup when Player ESP was enabled in saved config
+if espPlayer then scanTraps(); scanSCPs(); setSCPEnabled(true) end
 InitializeAutobuy()
-showTab("SURVIVOR")
+-- The UI library selects the first tab automatically.
