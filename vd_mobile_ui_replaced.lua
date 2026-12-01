@@ -890,7 +890,10 @@ local CrosshairGUI = Instance.new("Frame")
 CrosshairGUI.Name = "CustomCrosshair"; CrosshairGUI.Parent = ScreenGui
 CrosshairGUI.BackgroundColor3 = Color3.fromRGB(205, 112, 120); CrosshairGUI.BorderSizePixel = 0
 CrosshairGUI.Size = UDim2.new(0, 6, 0, 6); CrosshairGUI.Position = UDim2.new(0.5, -3, 0.5, -3)
-CrosshairGUI.Visible = false; addCorner(CrosshairGUI, 3)
+CrosshairGUI.Visible = false
+local crosshairCorner = Instance.new("UICorner")
+crosshairCorner.CornerRadius = UDim.new(0, 3)
+crosshairCorner.Parent = CrosshairGUI
 
 -- ========================
 -- MOBILE TOUCH
