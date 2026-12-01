@@ -702,27 +702,17 @@ end)
 workspace.DescendantRemoving:Connect(function(obj) if scpHighlights[obj] then scpHighlights[obj] = nil end end)
 
 local function updateKillerDistance()
-    local killers = {}
+    local myChar = LocalPlayer.Character
+    local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
     for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LocalPlayer and isKillerTeam(p) and p.Character then
+        if p ~= LocalPlayer and p.Character then
             local root = p.Character:FindFirstChild("HumanoidRootPart")
-            if root then table.insert(killers, root) end
-        end
-    end
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LocalPlayer and not isKillerTeam(p) and p.Character then
-            local root = p.Character:FindFirstChild("HumanoidRootPart")
-            local nearest = math.huge
-            if root then
-                for _, killerRoot in ipairs(killers) do
-                    nearest = math.min(nearest, (root.Position - killerRoot.Position).Magnitude)
-                end
-            end
+            local isRedKiller = isKillerTeam(p)
             local bb = root and root:FindFirstChild("HANGMA_KillerDistance")
-            if espPlayer and root and nearest < math.huge then
+            if espPlayer and isRedKiller and root and myRoot then
                 if not bb then
                     bb = Instance.new("BillboardGui"); bb.Name = "HANGMA_KillerDistance"
-                    bb.Size = UDim2.new(0, 110, 0, 18); bb.StudsOffset = Vector3.new(0, 3.2, 0)
+                    bb.Size = UDim2.new(0, 120, 0, 18); bb.StudsOffset = Vector3.new(0, 3.2, 0)
                     bb.AlwaysOnTop = true; bb.Adornee = root; bb.Parent = root
                     local label = Instance.new("TextLabel"); label.Name = "Distance"
                     label.Size = UDim2.new(1, 0, 1, 0); label.BackgroundTransparency = 1
@@ -731,9 +721,9 @@ local function updateKillerDistance()
                 end
                 local label = bb:FindFirstChild("Distance")
                 if label then
-                    local d = math.floor(nearest + 0.5)
-                    label.Text = string.format("Killer: %d studs", d)
-                    label.TextColor3 = d <= 15 and C.red or C.green
+                    local distance = math.floor((root.Position - myRoot.Position).Magnitude + 0.5)
+                    label.Text = string.format("Killer: %d m", distance)
+                    label.TextColor3 = ESPColors.Killer
                 end
             elseif bb then
                 bb:Destroy()
