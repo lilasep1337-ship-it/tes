@@ -53,8 +53,6 @@ local defaultConfig = {
     skillcheckEnabled           = false,
     skillcheckNotPerfectEnabled = false,
     targetFOV               = 100,
-    performanceEnabled      = false,
-    fpsCap                  = 120,
 }
 
 local function saveConfig(cfg)
@@ -90,7 +88,6 @@ local espWindow               = cfg.espWindow
 local espHook                 = cfg.espHook
 local espGenerator            = cfg.espGenerator
 local espGate                 = cfg.espGate
-local espSCP                  = espPlayer == true
 local crosshairEnabled        = cfg.crosshairEnabled
 local fovEnabled              = cfg.fovEnabled
 local skillcheckEnabled           = cfg.skillcheckEnabled
@@ -137,67 +134,7 @@ local hideMenuKey      = Enum.KeyCode.RightControl
 local targetFOV        = cfg.targetFOV or 100
 local defaultFOV       = Camera.FieldOfView
 local aimZoomActive    = false
-local performanceEnabled = cfg.performanceEnabled == true
-local fpsCap = math.clamp(tonumber(cfg.fpsCap) or 120, 30, 120)
-local performanceOriginal = { effects = {}, particles = {}, quality = nil, terrain = nil, globalShadows = nil }
 
-local function setFPSCap(value)
-    local fn = setfpscap or (syn and syn.set_fps_cap) or (fluxus and fluxus.set_fps_cap)
-    if type(fn) == "function" then
-        pcall(fn, math.clamp(tonumber(value) or 120, 30, 120))
-    end
-end
-
-local function applyPerformanceBoost(enabled)
-    if enabled then
-        local terrain = workspace.Terrain
-        if terrain and not performanceOriginal.terrain then
-            performanceOriginal.terrain = { WaterWaveSize = terrain.WaterWaveSize, WaterWaveSpeed = terrain.WaterWaveSpeed, WaterReflectance = terrain.WaterReflectance }
-        end
-        if terrain then terrain.WaterWaveSize = 0; terrain.WaterWaveSpeed = 0; terrain.WaterReflectance = 0 end
-        if performanceOriginal.globalShadows == nil then performanceOriginal.globalShadows = Lighting.GlobalShadows end
-        Lighting.GlobalShadows = false
-        for _, object in ipairs(workspace:GetDescendants()) do
-            if object:IsA("ParticleEmitter") then
-                if performanceOriginal.particles[object] == nil then performanceOriginal.particles[object] = { kind = "Rate", value = object.Rate } end
-                object.Rate = 0
-            elseif object:IsA("Smoke") or object:IsA("Fire") or object:IsA("Sparkles") then
-                if performanceOriginal.particles[object] == nil then performanceOriginal.particles[object] = { kind = "Enabled", value = object.Enabled } end
-                object.Enabled = false
-            end
-        end
-        for _, effect in ipairs(Lighting:GetChildren()) do
-            if effect:IsA("PostEffect") or effect:IsA("Atmosphere") then
-                if performanceOriginal.effects[effect] == nil then performanceOriginal.effects[effect] = effect.Enabled end
-                pcall(function() effect.Enabled = false end)
-            end
-        end
-        pcall(function()
-            if settings and settings().Rendering then
-                if performanceOriginal.quality == nil then performanceOriginal.quality = settings().Rendering.QualityLevel end
-                settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
-            end
-        end)
-        setFPSCap(fpsCap)
-    else
-        local terrain = workspace.Terrain
-        if terrain and performanceOriginal.terrain then
-            terrain.WaterWaveSize = performanceOriginal.terrain.WaterWaveSize; terrain.WaterWaveSpeed = performanceOriginal.terrain.WaterWaveSpeed; terrain.WaterReflectance = performanceOriginal.terrain.WaterReflectance
-        end
-        for effect, state in pairs(performanceOriginal.effects) do if effect and effect.Parent then pcall(function() effect.Enabled = state end) end end
-        for object, data in pairs(performanceOriginal.particles) do
-            if object and object.Parent then pcall(function() if data.kind == "Rate" then object.Rate = data.value else object.Enabled = data.value end end) end
-        end
-        performanceOriginal.effects = {}; performanceOriginal.particles = {}
-        if performanceOriginal.globalShadows ~= nil then Lighting.GlobalShadows = performanceOriginal.globalShadows end
-        performanceOriginal.globalShadows = nil
-        pcall(function() if settings and settings().Rendering then settings().Rendering.QualityLevel = performanceOriginal.quality or Enum.QualityLevel.Automatic end end)
-        performanceOriginal.quality = nil; performanceOriginal.terrain = nil
-        setFPSCap(120)
-    end
-end
-
-if performanceEnabled then applyPerformanceBoost(true) end
 local function saveAll()
     saveConfig({
         espPlayer               = espPlayer,
@@ -207,15 +144,12 @@ local function saveAll()
         espHook                 = espHook,
         espGenerator            = espGenerator,
         espGate                 = espGate,
-        espSCP                  = espPlayer == true,
         crosshairEnabled        = crosshairEnabled,
         fovEnabled              = fovEnabled,
         fullBrightEnabled       = fullBrightEnabled,
         skillcheckEnabled           = skillcheckEnabled,
         skillcheckNotPerfectEnabled = skillcheckNotPerfectEnabled,
         targetFOV               = targetFOV,
-        performanceEnabled      = performanceEnabled,
-        fpsCap                  = fpsCap,
     })
 end
 
@@ -518,13 +452,10 @@ local LastFullBrightApply = 0
 
 -- Trap ESP state
 local trapHighlights    = {}
-local scpHighlights     = {}
-local scpBillboards     = {}
 
 local function _doUnload()
     ScriptRunning = false
     applyFullBright(false)
-    applyPerformanceBoost(false)
     pcall(function()
         if Camera and not aimZoomActive then Camera.FieldOfView = defaultFOV end
     end)
@@ -652,7 +583,6 @@ local ESPColors = {
     Window    = Color3.fromRGB(74,  255, 181),
     Hook      = Color3.fromRGB(132, 255, 169),
     Trap      = Color3.fromRGB(255, 160, 40),   -- orange, sama dengan vdpc
-    SCP       = Color3.fromRGB(170, 70, 255),
 }
 
 local MaskNames = {
@@ -1363,21 +1293,14 @@ cfgStatusLbl.Font = FONT_BODY; cfgStatusLbl.Text = "CONFIG TERSIMPAN OTOMATIS"
 cfgStatusLbl.TextColor3 = C.green; cfgStatusLbl.TextSize = 11
 cfgStatusLbl.TextXAlignment = Enum.TextXAlignment.Left
 
-createSection(OthersFrame, "PERFORMANCE", 248)
-local updatePerformanceUI = createToggle(OthersFrame, "⚡", "Performance Boost (Max 120 FPS)", 275, performanceEnabled, function(v)
-    performanceEnabled = v
-    applyPerformanceBoost(v)
-    saveAll()
-end)
-
-local resetCard = createCard(OthersFrame, 330, 40)
+local resetCard = createCard(OthersFrame, 248, 40)
 local resetBtn = Instance.new("TextButton")
 resetBtn.Parent = resetCard; resetBtn.BackgroundTransparency = 1
 resetBtn.Size = UDim2.new(1, 0, 1, 0); resetBtn.Font = FONT_HEAD
 resetBtn.Text = "RESET CONFIG"; resetBtn.TextColor3 = C.red
 resetBtn.TextSize = 11; resetBtn.AutoButtonColor = false
 
-local unloadCard = createCard(OthersFrame, 378, 40)
+local unloadCard = createCard(OthersFrame, 296, 40)
 local unloadBtn  = Instance.new("TextButton")
 unloadBtn.Parent = unloadCard; unloadBtn.BackgroundTransparency = 1
 unloadBtn.Size = UDim2.new(1, 0, 1, 0); unloadBtn.Font = FONT_HEAD
@@ -1394,77 +1317,6 @@ local updateSkillcheckUI = createToggle(SurvivorFrame, "✓", "Skillcheck Sempur
 end)
 local updateSkillcheckNotPerfectUI = createToggle(SurvivorFrame, "✗", "Auto Gen (Not Perfect)", 30 + TOGGLE_H + 12, cfg.skillcheckNotPerfectEnabled, function(v)
     skillcheckNotPerfectEnabled = v; saveAll()
-end)
-
--- ========================
--- SCP ESP
--- ========================
-local function isSCPObject(obj)
-    if not obj or not (obj:IsA("Model") or obj:IsA("BasePart")) then return false end
-    local n = string.lower(obj.Name)
-    if n:match("^scp%d*$") then return true end
-    local cured = obj:GetAttribute("Cured")
-    return cured ~= nil and tonumber(cured) == 3
-end
-
-local function removeSCPESP(obj)
-    local h = scpHighlights[obj]; if h then pcall(function() h:Destroy() end) end
-    scpHighlights[obj] = nil
-    local bb = scpBillboards[obj]; if bb then pcall(function() bb:Destroy() end) end
-    scpBillboards[obj] = nil
-end
-
-local function applySCPESP(obj)
-    if not espSCP or not obj or not obj.Parent or not isSCPObject(obj) then return end
-    local h = scpHighlights[obj]
-    if not h or not h.Parent then
-        h = Instance.new("Highlight"); h.Name = "HANGMA_SCP_ESP"; h.Adornee = obj
-        h.FillTransparency = 0.45; h.OutlineTransparency = 0; h.Parent = obj
-        scpHighlights[obj] = h
-    end
-    h.FillColor = ESPColors.SCP; h.OutlineColor = ESPColors.SCP; h.Enabled = true
-    local part = obj:IsA("BasePart") and obj or obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
-    if not part then return end
-    local bb = scpBillboards[obj]
-    if not bb or not bb.Parent then
-        bb = Instance.new("BillboardGui"); bb.Name = "HANGMA_SCP_Label"; bb.AlwaysOnTop = true
-        bb.Size = UDim2.new(0, 150, 0, 24); bb.StudsOffset = Vector3.new(0, 3, 0)
-        bb.Adornee = part; bb.Parent = obj
-        local label = Instance.new("TextLabel"); label.Name = "Label"; label.Size = UDim2.new(1, 0, 1, 0)
-        label.BackgroundTransparency = 1; label.Font = FONT_HEAD; label.TextSize = 12
-        label.TextStrokeTransparency = 0; label.TextColor3 = ESPColors.SCP; label.Parent = bb
-        scpBillboards[obj] = bb
-    end
-    local label = bb:FindFirstChild("Label")
-    if label then
-        local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-        local distance = root and math.floor((part.Position - root.Position).Magnitude + 0.5)
-        label.Text = string.upper(obj.Name) .. (distance and (" [" .. distance .. "m]") or "")
-    end
-end
-
-local function scanSCP()
-    if not espSCP then return end
-    for _, obj in ipairs(workspace:GetDescendants()) do if isSCPObject(obj) then applySCPESP(obj) end end
-end
-
-local function updateSCPESP()
-    local seen = {}
-    if espSCP then
-        for _, obj in ipairs(workspace:GetDescendants()) do
-            if isSCPObject(obj) then seen[obj] = true; applySCPESP(obj) end
-        end
-    end
-    for obj in pairs(scpHighlights) do
-        if not (espSCP and seen[obj] and obj.Parent) then removeSCPESP(obj) end
-    end
-end
-
-workspace.DescendantAdded:Connect(function(obj)
-    if espSCP and isSCPObject(obj) then task.defer(function() applySCPESP(obj) end) end
-end)
-workspace.DescendantRemoving:Connect(function(obj)
-    if scpHighlights[obj] or scpBillboards[obj] then removeSCPESP(obj) end
 end)
 
 -- ========================
@@ -1486,15 +1338,13 @@ trapInfoLbl.TextColor3 = C.orange; trapInfoLbl.TextSize = isMobile and 10 or 10
 trapInfoLbl.TextXAlignment = Enum.TextXAlignment.Left
 
 local updateESPPlayerUI = createToggle(ESPFrame, "P", "Player + Trap Highlight", 66, cfg.espPlayer, function(v)
-    espPlayer = v; espSCP = v; saveAll()
-    -- trap dan SCP ikut espPlayer
+    espPlayer = v; saveAll()
+    -- trap ikut espPlayer
     if v then
         scanTraps()
-        scanSCP()
         setAllTrapEnabled(true)
     else
         setAllTrapEnabled(false)
-        updateSCPESP()
         for _, p in ipairs(Players:GetPlayers()) do
             if p ~= LocalPlayer and p.Character then
                 local h = p.Character:FindFirstChild("H")
@@ -1520,6 +1370,7 @@ local updateESPWindowUI = createToggle(ESPFrame, "W", "Window",     objBase + GA
 local updateESPHookUI   = createToggle(ESPFrame, "H", "Hook",       objBase + GAP*2, cfg.espHook,      function(v) espHook      = v; saveAll() end)
 local updateESPGenUI    = createToggle(ESPFrame, "G", "Generator",  objBase + GAP*3, cfg.espGenerator, function(v) espGenerator = v; saveAll() end)
 local updateESPGateUI   = createToggle(ESPFrame, "E", "Gate",       objBase + GAP*4, cfg.espGate,      function(v) espGate      = v; saveAll() end)
+
 local fovBase = objBase + GAP*5 + 16
 createSection(ESPFrame, "FOV", fovBase)
 local updateFOVUI = createToggle(ESPFrame, "◎", "Pengubah FOV", fovBase + 28, cfg.fovEnabled, function(v)
@@ -1553,12 +1404,10 @@ end)
 local function doReset()
     espPlayer = false; arrowVeilEnabled = false; espPallet = false; espWindow = false
     clearAllAnimationArrowLines()
-    espHook = false; espGenerator = false; espGate = false; espSCP = false
+    espHook = false; espGenerator = false; espGate = false
     if not aimZoomActive then
         pcall(function() Camera.FieldOfView = defaultFOV end)
     end
-    performanceEnabled = false; fpsCap = 120
-    applyPerformanceBoost(false)
     crosshairEnabled = false; fovEnabled = false; fullBrightEnabled = false
     skillcheckEnabled = false; skillcheckNotPerfectEnabled = false
     targetFOV = 100
@@ -1568,8 +1417,7 @@ local function doReset()
     for obj in pairs(trapHighlights) do removeTrapHighlight(obj) end
     updateESPPlayerUI(false); updateArrowVeilUI(false); updateESPPalletUI(false); updateESPWindowUI(false)
     updateESPHookUI(false); updateESPGenUI(false); updateESPGateUI(false)
-    for obj in pairs(scpHighlights) do removeSCPESP(obj) end
-    updateFOVUI(false); updateCrosshairUI(false); updateFullBrightUI(false); updatePerformanceUI(false)
+    updateFOVUI(false); updateCrosshairUI(false); updateFullBrightUI(false)
     updateSkillcheckUI(false); updateSkillcheckNotPerfectUI(false)
     fovInput.Text = "100"
     cfgStatusLbl.Text = "CONFIG DIRESET"; cfgStatusLbl.TextColor3 = C.accent
@@ -1686,7 +1534,6 @@ local function RefreshObjectESP()
     ActiveGenerators = {}
     for _, obj in ipairs(workspace:GetDescendants()) do
         if obj.Name == "Window" then ApplyObjH(obj, ESPColors.Window, espWindow) end
-        if isSCPObject(obj) then applySCPESP(obj) end
         -- scan trap sekalian di sini
         if isTrapObject(obj) then applyTrapHighlight(obj) end
     end
@@ -1711,7 +1558,6 @@ local function RefreshObjectESP()
     end
     -- sync enabled state trap dengan espPlayer
     setAllTrapEnabled(espPlayer)
-    updateSCPESP()
 end
 
 -- ========================
@@ -1975,14 +1821,11 @@ _MainHBConnection = RunService.Heartbeat:Connect(function()
     if now - LastUpdateTick < 0.05 then return end
     LastUpdateTick = now
 
-    pcall(updateSCPESP)
-
     if now - LastESPRefresh > 5 then
         LastESPRefresh = now
         RefreshObjectESP()
     end
-    if performanceEnabled then applyPerformanceBoost(true) end
-
+    -- Re-apply after map scripts or teleports replace the lighting values.
     if fullBrightEnabled and now - LastFullBrightApply >= 0.5 then
         LastFullBrightApply = now
         applyFullBright(true)
@@ -2061,6 +1904,6 @@ end)
 SetupIndicatorGui()
 RefreshObjectESP()
 -- scan trap awal kalau espPlayer sudah aktif dari config
-if espPlayer then scanTraps(); scanSCP() end
+if espPlayer then scanTraps() end
 InitializeAutobuy()
 showTab("SURVIVOR")
