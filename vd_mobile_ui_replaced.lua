@@ -451,8 +451,9 @@ local LastUpdateTick    = 0
 local LastESPRefresh    = 0
 local LastFullBrightApply = 0
 
--- Trap ESP state
+-- Trap and SCP ESP state
 local trapHighlights    = {}
+local scpHighlights     = {}
 
 local function _doUnload()
     ScriptRunning = false
@@ -472,6 +473,10 @@ local function _doUnload()
     for obj, h in pairs(trapHighlights) do
         pcall(function() h:Destroy() end)
         trapHighlights[obj] = nil
+    end
+    for obj, h in pairs(scpHighlights) do
+        pcall(function() h:Destroy() end)
+        scpHighlights[obj] = nil
     end
     if IndicatorGui and IndicatorGui.Parent then IndicatorGui:Destroy() end
     pcall(function() if UI then UI:Unload(); UI = nil end end)
@@ -660,18 +665,62 @@ local function setAllTrapEnabled(state)
     end
 end
 
--- auto-detect trap baru muncul
+local function isSCPObject(obj)
+    if not (obj:IsA("Model") or obj:IsA("BasePart")) then return false end
+    local name = string.lower(obj.Name)
+    return name:match("^scp%d*$") ~= nil or obj:GetAttribute("Cured") == 3
+end
+
+local function applySCPHighlight(obj)
+    if not obj or not obj.Parent then return end
+    local highlight = scpHighlights[obj]
+    if not highlight or not highlight.Parent then
+        highlight = Instance.new("Highlight")
+        highlight.Name = "HANGMA_SCPESP"
+        highlight.Adornee = obj
+        highlight.FillColor = Color3.fromRGB(150, 0, 255)
+        highlight.OutlineColor = highlight.FillColor
+        highlight.FillTransparency = 0.45
+        highlight.OutlineTransparency = 0
+        highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        highlight.Parent = obj
+        scpHighlights[obj] = highlight
+    end
+    highlight.Enabled = espPlayer
+end
+
+local function scanSCPs()
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if isSCPObject(obj) then applySCPHighlight(obj) end
+    end
+end
+
+local function setSCPEnabled(state)
+    for obj, highlight in pairs(scpHighlights) do
+        if highlight and highlight.Parent then
+            highlight.Enabled = state
+        else
+            scpHighlights[obj] = nil
+        end
+    end
+end
+
+-- Auto-detect trap and SCP models that appear after initial scan.
 workspace.DescendantAdded:Connect(function(obj)
     if espPlayer and isTrapObject(obj) then
         task.wait(0.1)
         applyTrapHighlight(obj)
     end
+    if espPlayer and isSCPObject(obj) then
+        task.defer(function()
+            if ScriptRunning and espPlayer and obj.Parent then applySCPHighlight(obj) end
+        end)
+    end
 end)
 
 workspace.DescendantRemoving:Connect(function(obj)
-    if trapHighlights[obj] then
-        removeTrapHighlight(obj)
-    end
+    if trapHighlights[obj] then removeTrapHighlight(obj) end
+    if scpHighlights[obj] then scpHighlights[obj] = nil end
 end)
 
 -- ========================
@@ -698,6 +747,13 @@ local window = UI:CreateWindow({
     Watermark = false,
     ConfigFolder = "HANGMA_UI",
 })
+
+-- The library's minimize control normally collapses to a thin top bar.
+-- Override that action to hide the entire window instead; the float button
+-- or Right Control can reopen it.
+window.SetMinimized = function(self, minimized)
+    self:SetVisible(not minimized)
+end
 
 -- A separate, non-interactive overlay is kept for the crosshair and hidden
 -- briefly while synthetic touch input is sent to the game's action button.
@@ -737,18 +793,21 @@ local updateSkillcheckNotPerfectUI = function(v) skillAutoGenOption:SetValue(v) 
 
 local espTab = window:AddTab("ESP", "eye", "Player dan objek")
 local playerGroup = espTab:AddLeftGroupbox("ESP PLAYER", "eye")
-playerGroup:AddLabel("Trap ESP otomatis bersama Player ESP.")
+playerGroup:AddLabel("Trap dan SCP ESP otomatis bersama Player ESP.")
 local espPlayerOption = playerGroup:AddToggle("HangmaEspPlayer", {
-    Text = "Player + Trap Highlight",
+    Text = "Player + Trap + SCP Highlight",
     Default = cfg.espPlayer,
     Callback = function(v)
         espPlayer = v
         saveAll()
         if v then
             scanTraps()
+            scanSCPs()
+            setSCPEnabled(true)
             setAllTrapEnabled(true)
         else
             setAllTrapEnabled(false)
+            setSCPEnabled(false)
             for _, p in ipairs(Players:GetPlayers()) do
                 if p ~= LocalPlayer and p.Character then
                     local h = p.Character:FindFirstChild("H")
@@ -866,6 +925,11 @@ local function doReset()
     applyFullBright(false)
     saveAll()
     for obj in pairs(trapHighlights) do removeTrapHighlight(obj) end
+    setSCPEnabled(false)
+    for obj, h in pairs(scpHighlights) do
+        pcall(function() h:Destroy() end)
+        scpHighlights[obj] = nil
+    end
     updateESPPlayerUI(false); updateArrowVeilUI(false); updateESPPalletUI(false); updateESPWindowUI(false)
     updateESPHookUI(false); updateESPGenUI(false); updateESPGateUI(false)
     updateFOVUI(false); updateCrosshairUI(false); updateFullBrightUI(false)
@@ -996,6 +1060,8 @@ local function RefreshObjectESP()
         -- scan trap sekalian di sini
         if isTrapObject(obj) then applyTrapHighlight(obj) end
     end
+    scanSCPs()
+    setSCPEnabled(espPlayer)
     local Map = workspace:FindFirstChild("Map")
     if not Map then return end
     for _, obj in ipairs(Map:GetDescendants()) do
@@ -1346,7 +1412,7 @@ UserInputService.InputBegan:Connect(function(input, processed)
         isRightMouseDown = true
     end
     if processed then return end
-    -- Mario Hub UI handles the Right Control menu key itself.
+    -- Cuqy Hub UI handles the Right Control menu key itself.
 end)
 
 UserInputService.InputEnded:Connect(function(input)
@@ -1362,7 +1428,7 @@ end)
 -- ========================
 SetupIndicatorGui()
 RefreshObjectESP()
--- scan trap awal kalau espPlayer sudah aktif dari config
-if espPlayer then scanTraps() end
+-- scan trap and SCP at startup when Player ESP was enabled in saved config
+if espPlayer then scanTraps(); scanSCPs(); setSCPEnabled(true) end
 InitializeAutobuy()
 -- The UI library selects the first tab automatically.
