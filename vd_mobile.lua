@@ -88,8 +88,6 @@ local espWindow               = cfg.espWindow
 local espHook                 = cfg.espHook
 local espGenerator            = cfg.espGenerator
 local espGate                 = cfg.espGate
-local KILLER_RADIUS            = tonumber(cfg.killerRadius) or 15
-local killerRadiusParts        = {}
 local scpHighlights             = {}
 local crosshairEnabled        = cfg.crosshairEnabled
 local fovEnabled              = cfg.fovEnabled
@@ -147,7 +145,6 @@ local function saveAll()
         espHook                 = espHook,
         espGenerator            = espGenerator,
         espGate                 = espGate,
-        killerRadius             = KILLER_RADIUS,
         crosshairEnabled        = crosshairEnabled,
         fovEnabled              = fovEnabled,
         fullBrightEnabled       = fullBrightEnabled,
@@ -704,25 +701,45 @@ workspace.DescendantAdded:Connect(function(obj)
 end)
 workspace.DescendantRemoving:Connect(function(obj) if scpHighlights[obj] then scpHighlights[obj] = nil end end)
 
-local function updateKillerRadius()
-    local seen = {}
+local function updateKillerDistance()
+    local killers = {}
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= LocalPlayer and isKillerTeam(p) and p.Character then
             local root = p.Character:FindFirstChild("HumanoidRootPart")
+            if root then table.insert(killers, root) end
+        end
+    end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and not isKillerTeam(p) and p.Character then
+            local root = p.Character:FindFirstChild("HumanoidRootPart")
+            local nearest = math.huge
             if root then
-                seen[p] = true; local part = killerRadiusParts[p]
-                if not part or not part.Parent then
-                    part = Instance.new("Part"); part.Name = "HANGMA_KillerRadius"; part.Anchored = true
-                    part.CanCollide = false; part.CanTouch = false; part.CanQuery = false; part.Shape = Enum.PartType.Cylinder
-                    part.Material = Enum.Material.Neon; part.Color = ESPColors.Killer; part.Parent = workspace; killerRadiusParts[p] = part
+                for _, killerRoot in ipairs(killers) do
+                    nearest = math.min(nearest, (root.Position - killerRoot.Position).Magnitude)
                 end
-                part.Size = Vector3.new(0.08, KILLER_RADIUS * 2, KILLER_RADIUS * 2)
-                part.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, 0, math.rad(90))
-                part.Transparency = espPlayer and 0.82 or 1
+            end
+            local bb = root and root:FindFirstChild("HANGMA_KillerDistance")
+            if espPlayer and root and nearest < math.huge then
+                if not bb then
+                    bb = Instance.new("BillboardGui"); bb.Name = "HANGMA_KillerDistance"
+                    bb.Size = UDim2.new(0, 110, 0, 18); bb.StudsOffset = Vector3.new(0, 3.2, 0)
+                    bb.AlwaysOnTop = true; bb.Adornee = root; bb.Parent = root
+                    local label = Instance.new("TextLabel"); label.Name = "Distance"
+                    label.Size = UDim2.new(1, 0, 1, 0); label.BackgroundTransparency = 1
+                    label.Font = FONT_HEAD; label.TextSize = 11
+                    label.TextStrokeTransparency = 0; label.TextStrokeColor3 = Color3.new(0, 0, 0); label.Parent = bb
+                end
+                local label = bb:FindFirstChild("Distance")
+                if label then
+                    local d = math.floor(nearest + 0.5)
+                    label.Text = string.format("Killer: %d studs", d)
+                    label.TextColor3 = d <= 15 and C.red or C.green
+                end
+            elseif bb then
+                bb:Destroy()
             end
         end
     end
-    for p, part in pairs(killerRadiusParts) do if not seen[p] then pcall(function() part:Destroy() end); killerRadiusParts[p] = nil end end
 end
 
 -- ========================
@@ -1463,7 +1480,6 @@ local function doReset()
     espHook = false; espGenerator = false; espGate = false
     setSCPEnabled(false)
     for obj, h in pairs(scpHighlights) do pcall(function() h:Destroy() end); scpHighlights[obj] = nil end
-    for p, part in pairs(killerRadiusParts) do pcall(function() part:Destroy() end); killerRadiusParts[p] = nil end
     if not aimZoomActive then
         pcall(function() Camera.FieldOfView = defaultFOV end)
     end
@@ -1908,7 +1924,7 @@ _MainHBConnection = RunService.Heartbeat:Connect(function()
         end
     end
     pcall(updateAnimationArrowESP)
-    pcall(updateKillerRadius)
+    pcall(updateKillerDistance)
 
     if myRoot then
         local warn = myRoot:FindFirstChild("KillerWarn")
