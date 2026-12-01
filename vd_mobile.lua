@@ -707,17 +707,18 @@ local function updateKillerDistance()
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= LocalPlayer and p.Character then
             local root = p.Character:FindFirstChild("HumanoidRootPart")
-            local isRedKiller = isKillerTeam(p)
+            local redESP = p.Character:FindFirstChild("H")
+            local isRedKiller = redESP and redESP.Enabled and redESP.FillColor == ESPColors.Killer
             local bb = root and root:FindFirstChild("HANGMA_KillerDistance")
             if espPlayer and isRedKiller and root and myRoot then
                 if not bb then
                     bb = Instance.new("BillboardGui"); bb.Name = "HANGMA_KillerDistance"
                     bb.Size = UDim2.new(0, 120, 0, 18); bb.StudsOffset = Vector3.new(0, 3.2, 0)
-                    bb.AlwaysOnTop = true; bb.Adornee = root; bb.Parent = root
+                    bb.AlwaysOnTop = true; bb.MaxDistance = 1000000; bb.Adornee = root; bb.Parent = root
                     local label = Instance.new("TextLabel"); label.Name = "Distance"
                     label.Size = UDim2.new(1, 0, 1, 0); label.BackgroundTransparency = 1
                     label.Font = FONT_HEAD; label.TextSize = 11
-                    label.TextStrokeTransparency = 0; label.TextStrokeColor3 = Color3.new(0, 0, 0); label.Parent = bb
+                    label.TextStrokeTransparency = 0; label.TextStrokeColor3 = Color3.new(0, 0, 0); label.TextXAlignment = Enum.TextXAlignment.Center; label.Parent = bb
                 end
                 local label = bb:FindFirstChild("Distance")
                 if label then
