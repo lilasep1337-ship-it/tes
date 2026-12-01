@@ -95,13 +95,6 @@ local crosshairEnabled        = cfg.crosshairEnabled
 local fovEnabled              = cfg.fovEnabled
 local skillcheckEnabled           = cfg.skillcheckEnabled
 local skillcheckNotPerfectEnabled = cfg.skillcheckNotPerfectEnabled
-local autoSkillCheckEnabled = cfg.autoSkillCheckEnabled == true or skillcheckEnabled or skillcheckNotPerfectEnabled
-local instantSkillCheckEnabled = cfg.instantSkillCheckEnabled == true
-local skillCheckMode = cfg.skillCheckMode or "Perfect"
-local perfectHitRate = math.clamp(tonumber(cfg.perfectHitRate) or 100, 0, 100)
-local kingsScourgePerfectRate = math.clamp(tonumber(cfg.kingsScourgePerfectRate) or 30, 0, 100)
-local skillCheckSpeedVal = math.clamp(tonumber(cfg.skillCheckSpeedVal) or 1, 0.1, 3)
-local noSkillChecks = cfg.noSkillChecks == true
 local fullBrightEnabled           = cfg.fullBrightEnabled == true
 
 -- Snapshot only the Lighting properties this feature changes. This lets the
@@ -258,13 +251,6 @@ local function saveAll()
         fullBrightEnabled       = fullBrightEnabled,
         skillcheckEnabled           = skillcheckEnabled,
         skillcheckNotPerfectEnabled = skillcheckNotPerfectEnabled,
-        autoSkillCheckEnabled = autoSkillCheckEnabled,
-        instantSkillCheckEnabled = instantSkillCheckEnabled,
-        skillCheckMode = skillCheckMode,
-        perfectHitRate = perfectHitRate,
-        kingsScourgePerfectRate = kingsScourgePerfectRate,
-        skillCheckSpeedVal = skillCheckSpeedVal,
-        noSkillChecks = noSkillChecks,
         targetFOV               = targetFOV,
     })
 end
@@ -1440,18 +1426,11 @@ unloadBtn.Activated:Connect(_doUnload)
 -- ========================
 createSection(SurvivorFrame, "SKILLCHECK", 5)
 local updateSkillcheckUI = createToggle(SurvivorFrame, "✓", "Skillcheck Sempurna", 30, cfg.skillcheckEnabled, function(v)
-    skillcheckEnabled = v; autoSkillCheckEnabled = autoSkillCheckEnabled or v; saveAll()
+    skillcheckEnabled = v; saveAll()
 end)
 local updateSkillcheckNotPerfectUI = createToggle(SurvivorFrame, "✗", "Auto Gen (Not Perfect)", 30 + TOGGLE_H + 12, cfg.skillcheckNotPerfectEnabled, function(v)
-    skillcheckNotPerfectEnabled = v; autoSkillCheckEnabled = autoSkillCheckEnabled or v; saveAll()
+    skillcheckNotPerfectEnabled = v; saveAll()
 end)
-local updateAutoSkillCheckUI = createToggle(SurvivorFrame, "A", "Auto Skill Check", 30 + GAP*2, autoSkillCheckEnabled, function(v) autoSkillCheckEnabled = v; saveAll() end)
-local updateInstantSkillCheckUI = createToggle(SurvivorFrame, "I", "Instant Skill Check", 30 + GAP*3, instantSkillCheckEnabled, function(v) instantSkillCheckEnabled = v; saveAll() end)
-local skillModeInput = createLabelInput(SurvivorFrame, "M", "Mode (Perfect/Normal/Hybrid):", skillCheckMode, 30 + GAP*4, function(v) skillCheckMode = v; saveAll() end)
-local perfectRateInput = createLabelInput(SurvivorFrame, "%", "Perfect Hit Rate:", tostring(perfectHitRate), 30 + GAP*5, function(v) perfectHitRate = math.clamp(tonumber(v) or 100, 0, 100); saveAll() end)
-local scourgeRateInput = createLabelInput(SurvivorFrame, "K", "King's Scourge Rate:", tostring(kingsScourgePerfectRate), 30 + GAP*6, function(v) kingsScourgePerfectRate = math.clamp(tonumber(v) or 30, 0, 100); saveAll() end)
-local speedInput = createLabelInput(SurvivorFrame, "S", "Skill Check Speed:", tostring(skillCheckSpeedVal), 30 + GAP*7, function(v) skillCheckSpeedVal = math.clamp(tonumber(v) or 1, 0.1, 3); saveAll() end)
-local updateNoSkillChecksUI = createToggle(SurvivorFrame, "N", "No Skill Checks", 30 + GAP*8, noSkillChecks, function(v) noSkillChecks = v; saveAll() end)
 
 
 -- ========================
@@ -1619,7 +1598,6 @@ local function doReset()
     end
     crosshairEnabled = false; fovEnabled = false; fullBrightEnabled = false
     skillcheckEnabled = false; skillcheckNotPerfectEnabled = false
-    autoSkillCheckEnabled = false; instantSkillCheckEnabled = false; noSkillChecks = false
     targetFOV = 100
     applyFullBright(false)
     saveAll()
@@ -1629,7 +1607,7 @@ local function doReset()
     updateESPHookUI(false); updateESPGenUI(false); updateESPGateUI(false)
     for obj in pairs(scpHighlights) do removeSCPESP(obj) end
     updateFOVUI(false); updateCrosshairUI(false); updateFullBrightUI(false); updatePerformanceUI(false)
-    updateSkillcheckUI(false); updateSkillcheckNotPerfectUI(false); updateAutoSkillCheckUI(false); updateInstantSkillCheckUI(false); updateNoSkillChecksUI(false)
+    updateSkillcheckUI(false); updateSkillcheckNotPerfectUI(false)
     fovInput.Text = "100"
     cfgStatusLbl.Text = "CONFIG DIRESET"; cfgStatusLbl.TextColor3 = C.accent
     task.delay(2, function()
@@ -1963,42 +1941,35 @@ local function TriggerMobileButton()
 end
 
 function InitializeAutobuy()
-    if HeartbeatConnection then HeartbeatConnection:Disconnect() end
-    HeartbeatConnection = RunService.Heartbeat:Connect(function()
-        if not ScriptRunning or not (LocalPlayer.Team and LocalPlayer.Team.Name == "Survivors") then return end
-        local prompt = PlayerGui:FindFirstChild("SkillCheckPromptGui") or PlayerGui:FindFirstChild("SkillCheckPromptGui-con")
-        local check = prompt and prompt:FindFirstChild("Check")
-        if noSkillChecks then
-            if check then check.Visible = false end
-            return
-        end
-        if not autoSkillCheckEnabled or not (check and check.Visible) then return end
-        local line, goal = check:FindFirstChild("Line"), check:FindFirstChild("Goal")
-        if not (line and goal) then return end
-        local gr = goal.Rotation % 360
-        local mode = string.lower(tostring(skillCheckMode or "Perfect"))
-        local perfect = mode == "perfect" or (mode == "hybrid" and math.random(1, 100) <= perfectHitRate)
-        local map = workspace:FindFirstChild("Map")
-        if map then
-            for _, obj in ipairs(map:GetDescendants()) do
-                if obj:IsA("Model") and obj.Name == "Generator" then
-                    local progress = tonumber(GetGameValue(obj, "RepairProgress") or GetGameValue(obj, "Progress") or 0) or 0
-                    if progress <= 1 then progress = progress * 100 end
-                    if progress >= 85 then perfect = math.random(1, 100) <= kingsScourgePerfectRate; break end
-                end
+    task.spawn(function()
+        local prompt = PlayerGui:WaitForChild("SkillCheckPromptGui", 10)
+        local check  = prompt and prompt:WaitForChild("Check", 10)
+        if not check then return end
+        local line = check:WaitForChild("Line")
+        local goal = check:WaitForChild("Goal")
+        if HeartbeatConnection then HeartbeatConnection:Disconnect() end
+        local wasInGoal = false
+        HeartbeatConnection = RunService.Heartbeat:Connect(function()
+            if not ScriptRunning then return end
+            if not (LocalPlayer.Team and LocalPlayer.Team.Name == "Survivors")
+                or not skillcheckEnabled or not check.Visible then
+                wasInGoal = false
+                return
             end
-        end
-        local targetStart, targetEnd
-        if perfect then targetStart, targetEnd = 104, 114 else local a = math.random(125, 155); targetStart, targetEnd = a, a + 10 end
-        if instantSkillCheckEnabled then
-            TriggerMobileButton()
-            task.wait(math.clamp(0.02 / math.max(skillCheckSpeedVal, 0.1), 0.005, 0.05))
-            return
-        end
-        local lr = line.Rotation % 360
-        local a, b = (gr + targetStart) % 360, (gr + targetEnd) % 360
-        local inWindow = a > b and (lr >= a or lr <= b) or (lr >= a and lr <= b)
-        if inWindow then TriggerMobileButton() end
+            if not line.Parent or not goal.Parent then return end
+            local lr = line.Rotation % 360
+            local gr = goal.Rotation % 360
+            local gs = (gr + 104) % 360
+            local ge = (gr + 114) % 360
+            local inGoal = (gs > ge and (lr >= gs or lr <= ge))
+                or (lr >= gs and lr <= ge)
+            if inGoal and not wasInGoal then
+                wasInGoal = true
+                TriggerMobileButton()
+            elseif not inGoal then
+                wasInGoal = false
+            end
+        end)
     end)
 end
 
