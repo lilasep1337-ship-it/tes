@@ -721,8 +721,8 @@ local function updateKillerDistance()
                 end
                 local label = bb:FindFirstChild("Distance")
                 if label then
-                    local distance = math.floor((root.Position - myRoot.Position).Magnitude + 0.5)
-                    label.Text = string.format("%d m", distance)
+                    local distance = math.round((root.Position - myRoot.Position).Magnitude)
+                    label.Text = string.format("[%d meters]", distance)
                     label.TextColor3 = C.white
                 end
             elseif bb then
