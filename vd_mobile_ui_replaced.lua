@@ -1343,7 +1343,7 @@ UserInputService.InputBegan:Connect(function(input, processed)
         isRightMouseDown = true
     end
     if processed then return end
-    if input.KeyCode == hideMenuKey then doMinimize() end
+    -- Mario Hub UI handles the Right Control menu key itself.
 end)
 
 UserInputService.InputEnded:Connect(function(input)
