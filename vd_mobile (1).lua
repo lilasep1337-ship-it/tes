@@ -1425,7 +1425,8 @@ local function applyLastSnapshot(snapshot)
     if type(snapshot) ~= "table" or type(snapshot._controls) ~= "table" then return 0 end
     local applied = 0
     for key, value in pairs(snapshot._controls) do
-        if type(key) == "string" and not ConfigCore.isManagerKey(key) then
+        -- Jenis killer wajib diaktifkan manual setiap execute; jangan auto-aktifkan dari save terakhir.
+        if key ~= "Killer / Killer Type Detector" and type(key) == "string" and not ConfigCore.isManagerKey(key) then
             local color = ConfigCore.toColor3(value)
             if color then value = color end
             local control = ConfigCore.Controls[key]
@@ -9798,6 +9799,8 @@ end, function(e) logQuiet("[CUQYPUQY] avatar copy error: " .. tostring(e)) end)
 end, function(e) warn("[CUQYPUQY] Main tab port failed: " .. tostring(e)) end)
 
 
+local KillerTypeDetector = { Enabled = false, Label = nil, Popup = nil }
+
 local function buildKiller()
     local veil = KillerFeatureAPI.VeilSettings
     local spear = KillerFeatureAPI.VeilSpearSettings
@@ -9838,6 +9841,7 @@ local function buildKiller()
     addActionButton(autoKillBox, "Instant Auto Kill (1x)", "Killer / Instant Auto Kill")
 
     local utilityBox = section(LeftColumn, "Utility", true)
+    addToggle(utilityBox, "Killer Type Detector", false, "Killer / Killer Type Detector")
     addToggle(utilityBox, "Anti Blind (Flashlight)", stage3.AntiBlind == true, "Killer / Anti Blind")
     addToggle(utilityBox, "Auto Destroy Pallet", stage3.DestroyPallets == true, "Killer / Destroy Pallet")
     addToggle(utilityBox, "Auto Hook", stage3.AutoHook == true, "Killer / Auto Hook")
@@ -16015,6 +16019,92 @@ Callbacks["Killer / Flask Accent Color"] = function(v)
 end
 
 
+-- Jenis killer dari vd.lua: popup tidak dibuat tampil sampai toggle Killer Type Detector diaktifkan.
+local function killerTypeFromContainer(container)
+    if not container then return nil end
+    local names = { "SelectedKiller", "MorphedKiller", "KillerType", "KillerName", "KillerCharacter", "CharacterName", "Archetype", "Class" }
+    for _, name in ipairs(names) do
+        local value = container:GetAttribute(name)
+        if type(value) == "string" and value ~= "" and value ~= "Killer" and value ~= "Slasher" then return value end
+        local child = container:FindFirstChild(name, true)
+        if child and child:IsA("StringValue") and child.Value ~= "" and child.Value ~= "Killer" and child.Value ~= "Slasher" then return child.Value end
+    end
+    local attrs = container:GetAttributes()
+    for _, value in pairs(attrs) do
+        if type(value) == "string" and value ~= "" then
+            local lower = string.lower(value)
+            if lower:find("veil", 1, true) or lower:find("butcher", 1, true) or lower:find("stalker", 1, true) or lower:find("masked", 1, true) or lower:find("abyss", 1, true) then return value end
+        end
+    end
+    return nil
+end
+
+local function isKillerPlayer(player)
+    local team = player.Team
+    local teamName = team and string.lower(team.Name or "") or ""
+    if teamName:find("killer", 1, true) or teamName:find("slasher", 1, true) or teamName:find("traitor", 1, true) then return true end
+    local character = player.Character
+    return character and (character:GetAttribute("MorphedKiller") ~= nil or character:GetAttribute("SelectedKiller") ~= nil) or false
+end
+
+local function updateKillerTypePopup()
+    if not KillerTypeDetector.Label then return end
+    local found = {}
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and isKillerPlayer(player) then
+            local value = killerTypeFromContainer(player) or killerTypeFromContainer(player.Character)
+            if value then table.insert(found, tostring(value)) end
+        end
+    end
+    if #found > 0 then
+        KillerTypeDetector.Label.Text = "JENIS KILLER: " .. table.concat(found, ", ")
+        KillerTypeDetector.Label.TextColor3 = Theme.Red
+    else
+        KillerTypeDetector.Label.Text = "JENIS KILLER: BELUM TERUNGKAP"
+        KillerTypeDetector.Label.TextColor3 = Theme.Muted
+    end
+end
+
+KillerTypeDetector.Popup = make("Frame", {
+    Name = "KillerTypePopup",
+    AnchorPoint = Vector2.new(1, 0),
+    Position = UDim2.new(1, -12, 0, 12),
+    Size = UDim2.fromOffset(190, 40),
+    BackgroundColor3 = Theme.Panel,
+    BorderSizePixel = 0,
+    Visible = false,
+    ZIndex = 80,
+}, ScreenGui)
+corner(KillerTypeDetector.Popup, 8)
+stroke(KillerTypeDetector.Popup, Theme.Red, 1.25, 0.1)
+KillerTypeDetector.Label = make("TextLabel", {
+    BackgroundTransparency = 1,
+    Position = UDim2.fromOffset(10, 0),
+    Size = UDim2.new(1, -20, 1, 0),
+    Font = Enum.Font.GothamBold,
+    Text = "JENIS KILLER: MENCARI...",
+    TextColor3 = Theme.Muted,
+    TextSize = 11,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    TextTruncate = Enum.TextTruncate.AtEnd,
+    ZIndex = 81,
+}, KillerTypeDetector.Popup)
+
+KillerTypeDetector.SetEnabled = function(value)
+    KillerTypeDetector.Enabled = value == true
+    KillerTypeDetector.Popup.Visible = KillerTypeDetector.Enabled
+    if KillerTypeDetector.Enabled then updateKillerTypePopup() end
+end
+Callbacks["Killer / Killer Type Detector"] = function(value)
+    KillerTypeDetector.SetEnabled(value)
+end
+task.spawn(function()
+    while ScreenGui and ScreenGui.Parent do
+        if KillerTypeDetector.Enabled then pcall(updateKillerTypePopup) end
+        task.wait(1)
+    end
+end)
+
 showPage(PageData[3]) -- Survivor, sama seperti screenshot
 
 -- Mobile quick buttons: tombol CUSTOM selalu tersedia di layar touch.
@@ -16057,6 +16147,8 @@ end
 createMobileCustomButtons()
 -- Pulihkan setting terakhir setelah seluruh callback fitur terdaftar.
 ConfigCore.Manager.RunAutoLoad()
+-- Startup tetap tertutup; user membuka menu lewat logo floating.
+if ConfigCore.MinimizeMenu then ConfigCore.MinimizeMenu() end
 
 _G.cuqy_UI = {
     ScreenGui = ScreenGui,
