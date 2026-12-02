@@ -829,10 +829,63 @@ end)
 -- UI LIBRARY + FEATURE CONTROLS
 -- ========================
 local UI_SOURCE_URL = "https://raw.githubusercontent.com/xDTaraZz/Roblox-Scripts/refs/heads/main/ui.lua"
-local uiOk, uiResult = pcall(function()
-    return loadstring(game:HttpGet(UI_SOURCE_URL))()
-end)
-if not uiOk or type(uiResult) ~= "table" then
+local function getExecutorEnvironment()
+    if type(getgenv) == "function" then
+        local ok, env = pcall(getgenv)
+        if ok and type(env) == "table" then return env end
+    end
+    return _G
+end
+
+local function fetchUISource(executorEnv)
+    local httpError = "game:HttpGet is unavailable"
+    local httpGetOk, httpGet = pcall(function() return game.HttpGet end)
+    if httpGetOk and type(httpGet) == "function" then
+        local ok, body = pcall(function() return game:HttpGet(UI_SOURCE_URL) end)
+        if ok and type(body) == "string" and #body > 0 then return body end
+        httpError = tostring(body)
+    end
+
+    local requestFn = executorEnv.request or executorEnv.http_request
+    if type(requestFn) ~= "function" and type(executorEnv.syn) == "table" then
+        requestFn = executorEnv.syn.request
+    end
+    if type(requestFn) == "function" then
+        local ok, response = pcall(function()
+            return requestFn({Url = UI_SOURCE_URL, Method = "GET"})
+        end)
+        if ok and type(response) == "table" then
+            local body = response.Body or response.body
+            if type(body) == "string" and #body > 0 then return body end
+            httpError = "request returned no response body"
+        else
+            httpError = tostring(response)
+        end
+    end
+    error("HTTP fetch gagal: " .. httpError, 0)
+end
+
+local function loadUILibrary()
+    local executorEnv = getExecutorEnvironment()
+    local source = fetchUISource(executorEnv)
+    local compiler = executorEnv.loadstring or executorEnv.load or loadstring or load
+    if type(compiler) ~= "function" then
+        error("dynamic code loader tidak tersedia. Jalankan file ini melalui executor yang mendukung loadstring; LocalScript Roblox biasa tidak mendukungnya.", 0)
+    end
+    local chunk, compileError = compiler(source, "Hangma_UI_Library")
+    if type(chunk) ~= "function" then
+        error("compile UI library gagal: " .. tostring(compileError), 0)
+    end
+    local ok, result = pcall(chunk)
+    if not ok then error("eksekusi UI library gagal: " .. tostring(result), 0) end
+    if type(result) ~= "table" then
+        error("UI library tidak mengembalikan tabel API (CreateWindow tidak tersedia)", 0)
+    end
+    return result
+end
+
+local uiOk, uiResult = pcall(loadUILibrary)
+if not uiOk then
     _G.HANGMA_LOADED = nil
     error("[HANGMA] Gagal memuat UI library: " .. tostring(uiResult), 0)
 end
