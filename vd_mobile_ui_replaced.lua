@@ -471,7 +471,7 @@ local function _doUnload()
     ScriptRunning = false
     if _AimConnection then _AimConnection:Disconnect(); _AimConnection = nil end
     if AimLaserPart then pcall(function() AimLaserPart:Destroy() end); AimLaserPart = nil end
-    if AimHookState then AimHookState.active = false; AimHookState.handler = nil end
+    if AimHookState then AimHookState.active = false; AimHookState.enabled = false; AimHookState.handler = nil end
     applyFullBright(false)
     pcall(function()
         if Camera and not aimZoomActive then Camera.FieldOfView = defaultFOV end
@@ -868,13 +868,24 @@ local function updateAimLaser()
 end
 
 local function installAimNamecallHook()
-    local state = _G.HANGMA_TOF_AIM_HOOK
-    if type(state) ~= "table" then
-        state = { installed = false, active = false }
+    local previousState = _G.HANGMA_TOF_AIM_HOOK
+    local state
+    if type(previousState) == "table" and previousState.version == 2 and previousState.installed then
+        state = previousState
+    else
+        -- Disable an older dispatcher first. Its wrapper will become a pure pass-through;
+        -- this matters when updating an already-running script without rejoining the game.
+        if type(previousState) == "table" then
+            previousState.active = false
+            previousState.enabled = false
+            previousState.handler = nil
+        end
+        state = { version = 2, installed = false, active = false, enabled = false }
         _G.HANGMA_TOF_AIM_HOOK = state
     end
     AimHookState = state
     state.active = true
+    state.enabled = silentAimEnabled
     state.handler = function(remote, args)
         if not ScriptRunning or not silentAimEnabled or remote ~= getToFRemote() then return end
         if typeof(args[2]) ~= "Vector3" then return end
@@ -896,21 +907,29 @@ local function installAimNamecallHook()
         return newcclosure(function(self, ...)
             local original = state.original
             if type(original) ~= "function" then return nil end
-            local method = ""
-            pcall(function() method = getnamecallmethod() end)
+            -- While disabled, and for all non-FireServer calls, preserve the original call untouched.
+            if not state.active or not state.enabled then
+                return original(self, ...)
+            end
             local calledByScript = false
             if type(checkcaller) == "function" then
                 pcall(function() calledByScript = checkcaller() end)
             end
-            if state.active and not calledByScript and method == "FireServer" then
-                local args = table.pack(...)
-                local ok, remote = pcall(getToFRemote)
-                if ok and remote == self and state.handler then
-                    pcall(state.handler, self, args)
-                end
-                return original(self, table.unpack(args, 1, args.n))
+            if calledByScript then return original(self, ...) end
+            local method = ""
+            pcall(function() method = getnamecallmethod() end)
+            if method ~= "FireServer" then return original(self, ...) end
+            local ok, targetRemote = pcall(getToFRemote)
+            if not ok or not targetRemote or self ~= targetRemote then
+                return original(self, ...)
             end
-            return original(self, ...)
+            local packArgs = table.pack or function(...)
+                return { n = select("#", ...), ... }
+            end
+            local unpackArgs = table.unpack or unpack
+            local args = packArgs(...)
+            if state.handler then pcall(state.handler, self, args) end
+            return original(self, unpackArgs(args, 1, args.n))
         end)
     end
 
@@ -958,7 +977,7 @@ if not uiOk or type(uiResult) ~= "table" then
     _G.HANGMA_LOADED = nil
     if _AimConnection then _AimConnection:Disconnect(); _AimConnection = nil end
     if AimLaserPart then pcall(function() AimLaserPart:Destroy() end); AimLaserPart = nil end
-    if AimHookState then AimHookState.active = false; AimHookState.handler = nil end
+    if AimHookState then AimHookState.active = false; AimHookState.enabled = false; AimHookState.handler = nil end
     error("[HANGMA] Gagal memuat UI library: " .. tostring(uiResult), 0)
 end
 UI = uiResult
@@ -1004,6 +1023,7 @@ local silentAimOption = aimGroup:AddToggle("HangmaSilentAimToF", {
     Default = silentAimEnabled,
     Callback = function(v)
         silentAimEnabled = v
+        if AimHookState then AimHookState.enabled = v end
         if not v then clearAimLaser() end
         saveAll()
     end,
@@ -1180,6 +1200,7 @@ local function doReset()
     skillcheckEnabled = false; skillcheckNotPerfectEnabled = false
     targetFOV = 100
     silentAimEnabled = false; predictAimEnabled = false; aimLaserEnabled = true
+    if AimHookState then AimHookState.enabled = false end
     clearAimLaser()
     applyFullBright(false)
     saveAll()
