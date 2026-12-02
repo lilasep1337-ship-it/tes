@@ -15938,6 +15938,32 @@ end
 
 
 showPage(PageData[3]) -- Survivor, sama seperti screenshot
+
+-- Mobile quick buttons: tombol CUSTOM selalu tersedia di layar touch.
+-- Tombol memakai callback toggle yang sama dengan kontrol pada kategori Survivor,
+-- sehingga state UI, backend fitur, dan konfigurasi tetap tersinkronisasi.
+local function createMobileCustomButtons()
+    if not UserInputService.TouchEnabled then return end
+    if not CUQYPUQYState.MakeFloat then return end
+
+    local buttons = {
+        { name = "CUQY_Custom_AutoParryV1", key = "Survivor / Auto Parry V1 Enabled", pos = UDim2.new(0.82, 0, 0.54, 0) },
+        { name = "CUQY_Custom_AutoParryV2", key = "Survivor / Auto Parry V2 Enabled", pos = UDim2.new(0.82, 0, 0.63, 0) },
+        { name = "CUQY_Custom_SilentAimTOF", key = "Survivor / Enable Silent Aim TOF", pos = UDim2.new(0.82, 0, 0.72, 0) },
+        { name = "CUQY_Custom_SilentFlashlight", key = "Survivor / Silent Flashlight", pos = UDim2.new(0.82, 0, 0.81, 0) },
+    }
+
+    for _, item in ipairs(buttons) do
+        CUQYPUQYState.MakeFloat(item.name, "CUSTOM", item.pos, function()
+            local control = ConfigCore.Controls[item.key]
+            if control and control.Get and control.Set then
+                pcall(function() control.Set(not control.Get()) end)
+            end
+        end)
+    end
+end
+
+createMobileCustomButtons()
 -- Config loading is manual; no config is applied during startup.
 
 _G.cuqy_UI = {
