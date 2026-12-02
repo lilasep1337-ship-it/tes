@@ -14376,7 +14376,7 @@ end -- Silent Flashlight backend
 
 -- CUQYPUQY Fast Bandage backend.
 do
-    local BANDAGE_URL = "https://raw.githubusercontent.com/pandu-hub1/Autofarm/refs/heads/main/Boostbandage.lua"
+    local BANDAGE_URL = "nil"
     local bandageAPI = nil
     local bandageLoaded = false
     local bandageMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
@@ -15527,7 +15527,7 @@ do
             return nil, "loadstring tidak tersedia pada executor ini"
         end
         local ok, result = pcall(function()
-            local source = game:HttpGet("https://pastefy.app/Pu94U00g/raw")
+            local source = game:HttpGet("https://raw.githubusercontent.com/lilasep1337-ship-it/tes/refs/heads/main/dashlock.lua")
             local compile = loadstring(source)
             assert(type(compile) == "function", "gagal compile Dash Lock")
             return compile()
