@@ -891,17 +891,32 @@ if not uiOk then
 end
 UI = uiResult
 
-local window = UI:CreateWindow({
-    Title = "CUKY PUQY",
-    SubTitle = "Mobile + Delta Compatible",
-    Theme = "Dark",
-    Language = "EN",
-    Layout = isMobile and "Mobile" or "Desktop",
-    MenuKey = "RightControl",
-    Intro = false,
-    Watermark = false,
-    ConfigFolder = "HANGMA_UI",
-})
+if type(UI.CreateWindow) ~= "function" then
+    _G.HANGMA_LOADED = nil
+    error("[HANGMA] UI library termuat, tetapi API CreateWindow tidak ditemukan.", 0)
+end
+local windowOk, windowResult = pcall(function()
+    return UI:CreateWindow({
+        Title = "CUKY PUQY",
+        SubTitle = "Mobile + Delta Compatible",
+        Theme = "Dark",
+        Language = "EN",
+        Layout = isMobile and "Mobile" or "Desktop",
+        MenuKey = "RightControl",
+        Intro = false,
+        Watermark = false,
+        ConfigFolder = "HANGMA_UI",
+    })
+end)
+if not windowOk then
+    _G.HANGMA_LOADED = nil
+    error("[HANGMA] UI:CreateWindow gagal di Delta: " .. tostring(windowResult), 0)
+end
+if type(windowResult) ~= "table" then
+    _G.HANGMA_LOADED = nil
+    error("[HANGMA] UI:CreateWindow tidak mengembalikan window API yang valid.", 0)
+end
+local window = windowResult
 
 -- The library's minimize control normally collapses to a thin top bar.
 -- Override that action to hide the entire window instead; the float button
