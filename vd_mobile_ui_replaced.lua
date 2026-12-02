@@ -818,7 +818,7 @@ local function findToFAimTarget(origin)
     if ToFPredictEnabled then
         local distance = (targetPosition - origin).Magnitude
         local leadTime = math.clamp(distance / TOF_PROJECTILE_SPEED, 0, TOF_MAX_LEAD_TIME)
-        targetPosition += bestRoot.AssemblyLinearVelocity * leadTime * TOF_PREDICTION_EFFICIENCY
+        targetPosition = targetPosition + bestRoot.AssemblyLinearVelocity * leadTime * TOF_PREDICTION_EFFICIENCY
     end
     return bestPlayer, bestPart, targetPosition
 end
@@ -975,8 +975,8 @@ ScreenGui.IgnoreGuiInset = true
 
 local FONT_HEAD = Enum.Font.GothamMedium
 
-local aimTab = window:AddTab("AIM", "crosshair", "Twist of Fate controls")
-local aimGroup = aimTab:AddLeftGroupbox("TWIST OF FATE", "crosshair")
+local aimTab = window:AddTab("AIM", "star", "Twist of Fate controls")
+local aimGroup = aimTab:AddLeftGroupbox("TWIST OF FATE", "star")
 aimGroup:AddLabel("Desktop: hold RMB and click LMB. Mobile: use the in-game action button.")
 local aimEnabledOption = aimGroup:AddToggle("HangmaSilentAimToF", {
     Text = "Silent Aim Twist of Fate",
