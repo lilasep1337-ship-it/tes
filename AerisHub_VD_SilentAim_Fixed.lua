@@ -2554,6 +2554,15 @@ do
         WatermarkIcon = "rbxassetid://94398897297532",
     })
 
+    pcall(function()
+        if v and v.Frame then
+            v.Frame.Visible = true
+        end
+        if v and v.Gui then
+            v.Gui.Enabled = true
+        end
+    end)
+
     Players = game:GetService("Players")
     localPlayer = Players.LocalPlayer
     RunService = game:GetService("RunService")
@@ -7192,36 +7201,35 @@ do
                     return nil
                 end
 
-                -- Silent Aim Twist of Fate: rewrite arah tembakan game (bukan fire ekstra)
-                if _G.Ox.AimConfig and _G.Ox.AimConfig.Pistol_Silent and arg.Name == "Fire" then
+                if arg.Name == "Fire" then
                     local parent = arg.Parent
                     if parent and parent.Name == "Twist of Fate" then
+                        -- Block peluru (kalau nyala) tetap menang
                         if _G.Ox.BulletBlockConfig and _G.Ox.BulletBlockConfig.Enabled then
                             return nil
                         end
-                        local getter = _G.Ox.ToF_GetTargetPosition
-                        if type(getter) == "function" then
-                            local ok, _a, targetRef, muzzle, aimPos = pcall(getter)
-                            if ok and aimPos and muzzle then
-                                local dir = aimPos - muzzle
-                                if dir.Magnitude > 0.05 then
-                                    local tbl7 = {...}
-                                    tbl7[2] = dir.Unit
-                                    if targetRef ~= nil then
-                                        tbl7[1] = targetRef
+
+                        -- Silent aim: rewrite arah, jangan fire ekstra
+                        if _G.Ox.AimConfig and _G.Ox.AimConfig.Pistol_Silent then
+                            local tbl7 = {...}
+                            local getter = _G.Ox.ToF_GetTargetPosition
+                            if type(getter) == "function" then
+                                local ok, _unit, targetRef, muzzle, aimPos = pcall(getter)
+                                if ok and aimPos and muzzle then
+                                    local dir = aimPos - muzzle
+                                    if dir.Magnitude > 0.05 then
+                                        tbl7[2] = dir.Unit
+                                        if targetRef ~= nil then
+                                            tbl7[1] = targetRef
+                                        end
+                                        setnamecallmethod(v8)
+                                        return namecall(arg, unpack(tbl7))
                                     end
-                                    setnamecallmethod(v8)
-                                    return namecall(arg, unpack(tbl7))
                                 end
                             end
+                            setnamecallmethod(v8)
+                            return namecall(arg, unpack(tbl7))
                         end
-                    end
-                end
-
-                if _G.Ox.BulletBlockConfig.Enabled and arg.Name == "Fire" then
-                    local parent = arg.Parent
-                    if parent and parent.Name == "Twist of Fate" then
-                        return nil
                     end
                 end
 
@@ -7411,7 +7419,7 @@ do
     task.spawn(function()
         task.wait(1)
         fn29()
-        setupSpearInterceptor()
+        pcall(setupSpearInterceptor)
     end)
 
     localPlayer.CharacterAdded:Connect(function()
@@ -15211,7 +15219,9 @@ do
     end
 
     -- Export untuk namecall silent aim (rewrite arah Fire)
-    _G.Ox.ToF_GetTargetPosition = getTargetPosition
+    pcall(function()
+        _G.Ox.ToF_GetTargetPosition = getTargetPosition
+    end)
 
     updateLaser = function(arg, arg2)
         if not part then
