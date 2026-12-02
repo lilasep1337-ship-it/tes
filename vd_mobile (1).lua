@@ -254,6 +254,8 @@ function ConfigCore.remember(key, value)
     key = tostring(key)
     ConfigValues[key] = value
     if ConfigPending[key] ~= nil then ConfigPending[key] = value end
+    -- Simpan perubahan terakhir secara otomatis setelah kontrol selesai berubah.
+    if ConfigCore.ScheduleAutoSave then ConfigCore.ScheduleAutoSave() end
 end
 
 -- Value restored from a loaded config for a page that was not built at load time.
@@ -1147,11 +1149,15 @@ end
 ConfigCore.Manager = {
     Dir = "CUQYPUQY/Configs",
     AutoLoadPath = "CUQYPUQY/Configs/_autoload.json",
+    AutoSavePath = "CUQYPUQY/Configs/last_settings.json",
     Name = "",
     Selected = nil,
     AutoLoad = false,
     PrefName = nil,
     AutoLoadDone = false,
+    AutoSaveReady = false,
+    AutoSaveBusy = false,
+    AutoSaveToken = 0,
 }
 do
 local ConfigManager = ConfigCore.Manager
@@ -1254,7 +1260,7 @@ function ConfigCore.encodeConfigValue(value)
     return value
 end
 
-function ConfigManager.Snapshot(name)
+function ConfigManager.Snapshot(name, preserveToggles)
     local snapshot = { _version = 2, _timestamp = os.time(), _name = name, _controls = {} }
     local merged = {}
     for key, value in pairs(ConfigPending) do
@@ -1270,7 +1276,7 @@ function ConfigManager.Snapshot(name)
             -- Config files may keep toggle settings, but every toggle is saved OFF,
             -- including controls on pages that are not currently built.
             -- Sliders, dropdowns, keybinds, and color values retain their current values.
-            if ConfigCore.ToggleKeys[key] then
+            if ConfigCore.ToggleKeys[key] and not preserveToggles then
                 value = false
             end
             value = ConfigCore.encodeConfigValue(value)
@@ -1391,13 +1397,73 @@ function ConfigManager.ReadPref()
         if remembered ~= "" then ConfigManager.PrefName = remembered end
     end
 end
--- Auto Load intentionally disabled: configs are manual-only.
+-- Auto-save setting terakhir. Jika executor tidak menyediakan file API,
+-- script tetap berjalan normal dan hanya melewati penyimpanan ini.
+function ConfigManager.SaveLastSettings()
+    if type(writefile) ~= "function" then return false end
+    ConfigManager.EnsureDir()
+    local ok, encoded = pcall(function()
+        return HttpService:JSONEncode(ConfigManager.Snapshot("last_settings", true))
+    end)
+    if not ok then return false end
+    return pcall(writefile, ConfigManager.AutoSavePath, encoded)
+end
 
--- Runs once, after every feature callback has been registered (end of the script).
+function ConfigCore.ScheduleAutoSave()
+    if not ConfigManager.AutoSaveReady then return end
+    ConfigManager.AutoSaveToken = ConfigManager.AutoSaveToken + 1
+    local token = ConfigManager.AutoSaveToken
+    task.delay(0.75, function()
+        if token ~= ConfigManager.AutoSaveToken or ConfigManager.AutoSaveBusy then return end
+        ConfigManager.AutoSaveBusy = true
+        pcall(ConfigManager.SaveLastSettings)
+        ConfigManager.AutoSaveBusy = false
+    end)
+end
+
+local function applyLastSnapshot(snapshot)
+    if type(snapshot) ~= "table" or type(snapshot._controls) ~= "table" then return 0 end
+    local applied = 0
+    for key, value in pairs(snapshot._controls) do
+        if type(key) == "string" and not ConfigCore.isManagerKey(key) then
+            local color = ConfigCore.toColor3(value)
+            if color then value = color end
+            local control = ConfigCore.Controls[key]
+            if control and type(control.Set) == "function" then
+                pcall(control.Set, value, false)
+            else
+                ConfigPending[key] = value
+                ConfigValues[key] = color and { __color3 = true, r = color.R, g = color.G, b = color.B } or value
+                local callback = Callbacks[key]
+                if typeof(callback) == "function" then pcall(callback, value) end
+            end
+            applied = applied + 1
+        end
+    end
+    return applied
+end
+
+-- Runs once after every feature callback has been registered.
 function ConfigManager.RunAutoLoad()
-    -- Kept as a no-op for compatibility; loading only happens via the LOAD button.
-    ConfigManager.AutoLoad = false
+    if ConfigManager.AutoLoadDone then return end
     ConfigManager.AutoLoadDone = true
+    local loaded = false
+    if type(readfile) == "function" and type(isfile) == "function" then
+        local exists = pcall(isfile, ConfigManager.AutoSavePath)
+        if exists then
+            local okRead, raw = pcall(readfile, ConfigManager.AutoSavePath)
+            if okRead and type(raw) == "string" then
+                local okDecode, snapshot = pcall(function() return HttpService:JSONDecode(raw) end)
+                if okDecode and type(snapshot) == "table" then
+                    local count = applyLastSnapshot(snapshot)
+                    loaded = count > 0
+                    if loaded then ConfigManager.Notify("Setting terakhir dipulihkan", "[AUTO] ") end
+                end
+            end
+        end
+    end
+    ConfigManager.AutoSaveReady = true
+    if loaded then ConfigManager.AutoSaveToken = ConfigManager.AutoSaveToken + 1 end
 end
 end -- ConfigManager scope
 
@@ -10620,6 +10686,7 @@ UserInputService.InputEnded:Connect(function(input)
     end
 end)
 Close.MouseButton1Click:Connect(function()
+    pcall(function() ConfigCore.Manager.SaveLastSettings() end)
     ConfigCore.UserClosed = true -- hanya tombol X ini yang boleh menghapus menu
     if CUQYPUQYState.AnimatedHide then
         CUQYPUQYState.AnimatedHide(function() ScreenGui:Destroy() end)
@@ -15988,7 +16055,8 @@ local function createMobileCustomButtons()
 end
 
 createMobileCustomButtons()
--- Config loading is manual; no config is applied during startup.
+-- Pulihkan setting terakhir setelah seluruh callback fitur terdaftar.
+ConfigCore.Manager.RunAutoLoad()
 
 _G.cuqy_UI = {
     ScreenGui = ScreenGui,
