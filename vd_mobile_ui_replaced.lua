@@ -5,6 +5,15 @@
     NEW: Auto Save/Load Config + ESP per kategori + ESP Trap (auto with Player)
 ]]
 
+-- Retire the previous experimental ToF hook, if an older revision left one behind.
+-- This add-on does not install any global namecall hook.
+local _oldToFAimHook = _G.HANGMA_TOF_AIM_HOOK
+if type(_oldToFAimHook) == "table" then
+    _oldToFAimHook.active = false
+    _oldToFAimHook.enabled = false
+    _oldToFAimHook.handler = nil
+end
+
 -- double-init guard
 if _G.HANGMA_LOADED then
     warn("[HANGMA] Already loaded. Unload first.")
@@ -53,9 +62,6 @@ local defaultConfig = {
     skillcheckEnabled           = false,
     skillcheckNotPerfectEnabled = false,
     targetFOV               = 100,
-    silentAimEnabled        = false,
-    predictAimEnabled       = false,
-    aimLaserEnabled         = true,
 }
 
 local function saveConfig(cfg)
@@ -96,9 +102,6 @@ local fovEnabled              = cfg.fovEnabled
 local skillcheckEnabled           = cfg.skillcheckEnabled
 local skillcheckNotPerfectEnabled = cfg.skillcheckNotPerfectEnabled
 local fullBrightEnabled           = cfg.fullBrightEnabled == true
-local silentAimEnabled            = cfg.silentAimEnabled == true
-local predictAimEnabled           = cfg.predictAimEnabled == true
-local aimLaserEnabled             = cfg.aimLaserEnabled ~= false
 
 -- Snapshot only the Lighting properties this feature changes. This lets the
 -- toggle and unload path restore the values that were present when the script started.
@@ -156,9 +159,6 @@ local function saveAll()
         skillcheckEnabled           = skillcheckEnabled,
         skillcheckNotPerfectEnabled = skillcheckNotPerfectEnabled,
         targetFOV               = targetFOV,
-        silentAimEnabled        = silentAimEnabled,
-        predictAimEnabled       = predictAimEnabled,
-        aimLaserEnabled         = aimLaserEnabled,
     })
 end
 
@@ -175,9 +175,11 @@ local ScriptRunning        = true
 local _RenderConnection    = nil
 local _MainHBConnection    = nil
 local _AllConnections      = {}
-local _AimConnection       = nil
-local AimLaserPart         = nil
-local AimHookState         = nil
+local ToFAimEnabled        = false
+local ToFPredictEnabled    = false
+local ToFLaserEnabled      = true
+local ToFAimingHeld        = false
+local ToFAimLaserPart      = nil
 
 local ARROW_ANIMATION_IDS = {
     ["77307334522729"] = true,
@@ -469,9 +471,8 @@ local scpHighlights     = {}
 
 local function _doUnload()
     ScriptRunning = false
-    if _AimConnection then _AimConnection:Disconnect(); _AimConnection = nil end
-    if AimLaserPart then pcall(function() AimLaserPart:Destroy() end); AimLaserPart = nil end
-    if AimHookState then AimHookState.active = false; AimHookState.enabled = false; AimHookState.handler = nil end
+    ToFAimingHeld = false
+    if ToFAimLaserPart then pcall(function() ToFAimLaserPart:Destroy() end); ToFAimLaserPart = nil end
     applyFullBright(false)
     pcall(function()
         if Camera and not aimZoomActive then Camera.FieldOfView = defaultFOV end
@@ -739,43 +740,44 @@ workspace.DescendantRemoving:Connect(function(obj)
 end)
 
 -- ========================
--- AIM — Twist of Fate (local outgoing shot direction + prediction + laser)
+-- AIM ADD-ON — Twist of Fate
+-- No global metamethod hook: only sends a ToF-directed shot from its own aim input.
 -- ========================
-local AIM_PROJECTILE_SPEED = 500
-local AIM_PREDICTION_EFFICIENCY = 0.85
-local AIM_MAX_LEAD_TIME = 1.5
-local AIM_LASER_COLOR = Color3.fromRGB(255, 50, 50)
-local aimHookAvailable = false
+local TOF_PROJECTILE_SPEED = 500
+local TOF_PREDICTION_EFFICIENCY = 0.85
+local TOF_MAX_LEAD_TIME = 1.5
+local TOF_LASER_COLOR = Color3.fromRGB(255, 50, 50)
+local ToFBoundMobileButtons = setmetatable({}, { __mode = "k" })
 
-local function getToFRemote()
+local function getToFAimRemote()
     local remotes = ReplicatedStorage:FindFirstChild("Remotes")
     local items = remotes and remotes:FindFirstChild("Items")
-    local twistOfFate = items and items:FindFirstChild("Twist of Fate")
-    local fireRemote = twistOfFate and twistOfFate:FindFirstChild("Fire")
+    local weaponRemote = items and items:FindFirstChild("Twist of Fate")
+    local fireRemote = weaponRemote and weaponRemote:FindFirstChild("Fire")
     if fireRemote and fireRemote:IsA("RemoteEvent") then return fireRemote end
     return nil
 end
 
-local function getToFGun()
+local function getToFAimGun()
     local character = LocalPlayer.Character
-    local weapon = character and character:FindFirstChild("Twist of Fate", true)
-    if not weapon then return nil end
-    local rightArm = weapon:FindFirstChild("Right Arm")
+    local tof = character and character:FindFirstChild("Twist of Fate", true)
+    if not tof then return nil end
+    local rightArm = tof:FindFirstChild("Right Arm")
     if rightArm then
         local gun = rightArm:FindFirstChild("gun") or rightArm:FindFirstChild("EmperorGun")
         if gun then return gun end
     end
-    return weapon
+    return tof
 end
 
-local function findPartUnder(object)
+local function getToFBasePart(object)
     if not object then return nil end
     if object:IsA("BasePart") then return object end
     return object:FindFirstChildWhichIsA("BasePart", true)
 end
 
-local function getAimOrigin(weaponArg)
-    local gunPart = findPartUnder(weaponArg) or findPartUnder(getToFGun())
+local function getToFAimOrigin()
+    local gunPart = getToFBasePart(getToFAimGun())
     if gunPart then return gunPart.Position end
     local character = LocalPlayer.Character
     local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -784,26 +786,27 @@ local function getAimOrigin(weaponArg)
     return camera and camera.CFrame.Position or Vector3.zero
 end
 
-local function getAimTarget(origin)
+local function findToFAimTarget(origin)
     local camera = workspace.CurrentCamera
     if not camera or not LocalPlayer.Team or not isKillerTeam(LocalPlayer) then return nil end
     local viewport = camera.ViewportSize
     local center = Vector2.new(viewport.X * 0.5, viewport.Y * 0.5)
-    local bestPart, bestRoot, bestScreenDistance
+    local bestPlayer, bestPart, bestRoot, bestScreenDistance
 
     for _, player in ipairs(Players:GetPlayers()) do
         if player ~= LocalPlayer and player.Team and not isKillerTeam(player) then
             local character = player.Character
             local humanoid = character and character:FindFirstChildOfClass("Humanoid")
             local root = character and character:FindFirstChild("HumanoidRootPart")
-            local part = character and (character:FindFirstChild("UpperTorso")
+            local targetPart = character and (character:FindFirstChild("UpperTorso")
                 or character:FindFirstChild("Torso") or character:FindFirstChild("HumanoidRootPart"))
-            if humanoid and humanoid.Health > 0 and root and part and part:IsA("BasePart") then
-                local screenPoint, onScreen = camera:WorldToViewportPoint(part.Position)
+            if humanoid and humanoid.Health > 0 and root and targetPart and targetPart:IsA("BasePart") then
+                local screenPoint, onScreen = camera:WorldToViewportPoint(targetPart.Position)
                 if onScreen and screenPoint.Z > 0 then
                     local screenDistance = (Vector2.new(screenPoint.X, screenPoint.Y) - center).Magnitude
                     if not bestScreenDistance or screenDistance < bestScreenDistance then
-                        bestPart, bestRoot, bestScreenDistance = part, root, screenDistance
+                        bestPlayer, bestPart, bestRoot = player, targetPart, root
+                        bestScreenDistance = screenDistance
                     end
                 end
             end
@@ -812,17 +815,33 @@ local function getAimTarget(origin)
 
     if not bestPart then return nil end
     local targetPosition = bestPart.Position
-    if predictAimEnabled then
+    if ToFPredictEnabled then
         local distance = (targetPosition - origin).Magnitude
-        local leadTime = math.clamp(distance / AIM_PROJECTILE_SPEED, 0, AIM_MAX_LEAD_TIME)
-        local velocity = bestRoot.AssemblyLinearVelocity
-        targetPosition = targetPosition + velocity * leadTime * AIM_PREDICTION_EFFICIENCY
+        local leadTime = math.clamp(distance / TOF_PROJECTILE_SPEED, 0, TOF_MAX_LEAD_TIME)
+        targetPosition += bestRoot.AssemblyLinearVelocity * leadTime * TOF_PREDICTION_EFFICIENCY
     end
-    return bestPart, targetPosition
+    return bestPlayer, bestPart, targetPosition
 end
 
-local function setAimLaser(origin, destination)
-    if not AimLaserPart then
+local function clearToFAimLaser()
+    if ToFAimLaserPart then
+        pcall(function() ToFAimLaserPart:Destroy() end)
+        ToFAimLaserPart = nil
+    end
+end
+
+local function updateToFAimLaser()
+    if not ScriptRunning or not ToFAimEnabled or not ToFLaserEnabled then
+        if ToFAimLaserPart then ToFAimLaserPart.Transparency = 1 end
+        return
+    end
+    local origin = getToFAimOrigin()
+    local _, _, destination = findToFAimTarget(origin)
+    if not destination then
+        if ToFAimLaserPart then ToFAimLaserPart.Transparency = 1 end
+        return
+    end
+    if not ToFAimLaserPart then
         local beam = Instance.new("Part")
         beam.Name = "HANGMA_ToF_AimLaser"
         beam.Anchored = true
@@ -831,140 +850,84 @@ local function setAimLaser(origin, destination)
         beam.CanQuery = false
         beam.CastShadow = false
         beam.Material = Enum.Material.Neon
-        beam.Color = AIM_LASER_COLOR
+        beam.Color = TOF_LASER_COLOR
         beam.Size = Vector3.new(0.08, 0.08, 1)
         beam.Parent = workspace
-        AimLaserPart = beam
+        ToFAimLaserPart = beam
     end
     local distance = (destination - origin).Magnitude
     if distance <= 0.05 then
-        AimLaserPart.Transparency = 1
+        ToFAimLaserPart.Transparency = 1
         return
     end
-    AimLaserPart.Size = Vector3.new(0.08, 0.08, distance)
-    AimLaserPart.CFrame = CFrame.lookAt((origin + destination) * 0.5, destination)
-    AimLaserPart.Transparency = 0.08
+    ToFAimLaserPart.Size = Vector3.new(0.08, 0.08, distance)
+    ToFAimLaserPart.CFrame = CFrame.lookAt((origin + destination) * 0.5, destination)
+    ToFAimLaserPart.Transparency = 0.08
 end
 
-local function clearAimLaser()
-    if AimLaserPart then
-        pcall(function() AimLaserPart:Destroy() end)
-        AimLaserPart = nil
-    end
+local function fireToFAimedShot()
+    if not ScriptRunning or not ToFAimEnabled then return end
+    local fireRemote = getToFAimRemote()
+    local gun = getToFAimGun()
+    if not fireRemote or not gun then return end
+    local origin = getToFAimOrigin()
+    local _, _, targetPosition = findToFAimTarget(origin)
+    if not targetPosition then return end
+    local direction = targetPosition - origin
+    if direction.Magnitude <= 0.001 then return end
+    pcall(function()
+        fireRemote:FireServer(gun, direction.Unit)
+    end)
 end
 
-local function updateAimLaser()
-    if not ScriptRunning or not silentAimEnabled or not aimLaserEnabled then
-        if AimLaserPart then AimLaserPart.Transparency = 1 end
-        return
+-- Desktop: hold RMB to aim, then click LMB to send the ToF shot.
+_trackConn(UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if input.UserInputType == Enum.UserInputType.MouseButton2 then
+        ToFAimingHeld = true
+    elseif input.UserInputType == Enum.UserInputType.MouseButton1 and ToFAimingHeld then
+        fireToFAimedShot()
     end
-    local origin = getAimOrigin()
-    local target, predictedPosition = getAimTarget(origin)
-    if target and predictedPosition then
-        setAimLaser(origin, predictedPosition)
-    elseif AimLaserPart then
-        AimLaserPart.Transparency = 1
+end))
+_trackConn(UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton2 then
+        ToFAimingHeld = false
     end
+end))
+
+-- Mobile: bind only the game's own action button; no synthetic touch or input blocking.
+local function bindToFAimMobileButton(root)
+    if not isMobile or not root or ToFBoundMobileButtons[root] then return end
+    ToFBoundMobileButtons[root] = true
+    task.spawn(function()
+        local controls = root:FindFirstChild("Controls") or root:WaitForChild("Controls", 5)
+        local actionButton = controls and (controls:FindFirstChild("Gui-mob") or controls:FindFirstChild("action"))
+        if not actionButton or not ScriptRunning then return end
+        _trackConn(actionButton.InputBegan:Connect(function(input)
+            if ToFAimEnabled and (input.UserInputType == Enum.UserInputType.Touch
+                or input.UserInputType == Enum.UserInputType.MouseButton1) then
+                ToFAimingHeld = true
+            end
+        end))
+        _trackConn(actionButton.InputEnded:Connect(function(input)
+            if ToFAimingHeld and (input.UserInputType == Enum.UserInputType.Touch
+                or input.UserInputType == Enum.UserInputType.MouseButton1) then
+                fireToFAimedShot()
+                ToFAimingHeld = false
+            end
+        end))
+    end)
 end
 
-local function installAimNamecallHook()
-    local previousState = _G.HANGMA_TOF_AIM_HOOK
-    local state
-    if type(previousState) == "table" and previousState.version == 2 and previousState.installed then
-        state = previousState
-    else
-        -- Disable an older dispatcher first. Its wrapper will become a pure pass-through;
-        -- this matters when updating an already-running script without rejoining the game.
-        if type(previousState) == "table" then
-            previousState.active = false
-            previousState.enabled = false
-            previousState.handler = nil
-        end
-        state = { version = 2, installed = false, active = false, enabled = false }
-        _G.HANGMA_TOF_AIM_HOOK = state
-    end
-    AimHookState = state
-    state.active = true
-    state.enabled = silentAimEnabled
-    state.handler = function(remote, args)
-        if not ScriptRunning or not silentAimEnabled or remote ~= getToFRemote() then return end
-        if typeof(args[2]) ~= "Vector3" then return end
-        local origin = getAimOrigin(args[1])
-        local _, targetPosition = getAimTarget(origin)
-        if not targetPosition then return end
-        local direction = targetPosition - origin
-        if direction.Magnitude > 0.001 then
-            args[2] = direction.Unit
-        end
-    end
-
-    if state.installed then
-        aimHookAvailable = true
-        return
-    end
-
-    local function makeDispatcher()
-        return newcclosure(function(self, ...)
-            local original = state.original
-            if type(original) ~= "function" then return nil end
-            -- While disabled, and for all non-FireServer calls, preserve the original call untouched.
-            if not state.active or not state.enabled then
-                return original(self, ...)
-            end
-            local calledByScript = false
-            if type(checkcaller) == "function" then
-                pcall(function() calledByScript = checkcaller() end)
-            end
-            if calledByScript then return original(self, ...) end
-            local method = ""
-            pcall(function() method = getnamecallmethod() end)
-            if method ~= "FireServer" then return original(self, ...) end
-            local ok, targetRemote = pcall(getToFRemote)
-            if not ok or not targetRemote or self ~= targetRemote then
-                return original(self, ...)
-            end
-            local packArgs = table.pack or function(...)
-                return { n = select("#", ...), ... }
-            end
-            local unpackArgs = table.unpack or unpack
-            local args = packArgs(...)
-            if state.handler then pcall(state.handler, self, args) end
-            return original(self, unpackArgs(args, 1, args.n))
-        end)
-    end
-
-    local installed = false
-    if type(hookmetamethod) == "function" and type(newcclosure) == "function" then
-        local replacement = makeDispatcher()
-        local ok, original = pcall(function()
-            return hookmetamethod(game, "__namecall", replacement)
-        end)
-        if ok and type(original) == "function" then
-            state.original = original
-            installed = true
-        end
-    end
-
-    if not installed and type(getrawmetatable) == "function" and type(setreadonly) == "function" and type(newcclosure) == "function" then
-        pcall(function()
-            local mt = getrawmetatable(game)
-            setreadonly(mt, false)
-            local original = mt.__namecall
-            state.original = original
-            mt.__namecall = makeDispatcher()
-            setreadonly(mt, true)
-            installed = type(original) == "function"
-        end)
-    end
-    state.installed = installed
-    aimHookAvailable = installed
-    if not installed then
-        warn("[HANGMA] ToF Silent Aim tidak aktif: executor tidak menyediakan hook __namecall yang kompatibel.")
-    end
+for _, child in ipairs(PlayerGui:GetChildren()) do
+    if child.Name == "Survivor-mob" or child.Name == "Killer-mob" then bindToFAimMobileButton(child) end
 end
-
-installAimNamecallHook()
-_AimConnection = RunService.RenderStepped:Connect(updateAimLaser)
+_trackConn(PlayerGui.ChildAdded:Connect(function(child)
+    if child.Name == "Survivor-mob" or child.Name == "Killer-mob" then bindToFAimMobileButton(child) end
+end))
+_trackConn(RunService.RenderStepped:Connect(function()
+    pcall(updateToFAimLaser)
+end))
 
 -- ========================
 -- UI LIBRARY + FEATURE CONTROLS
@@ -975,9 +938,6 @@ local uiOk, uiResult = pcall(function()
 end)
 if not uiOk or type(uiResult) ~= "table" then
     _G.HANGMA_LOADED = nil
-    if _AimConnection then _AimConnection:Disconnect(); _AimConnection = nil end
-    if AimLaserPart then pcall(function() AimLaserPart:Destroy() end); AimLaserPart = nil end
-    if AimHookState then AimHookState.active = false; AimHookState.enabled = false; AimHookState.handler = nil end
     error("[HANGMA] Gagal memuat UI library: " .. tostring(uiResult), 0)
 end
 UI = uiResult
@@ -1015,34 +975,31 @@ ScreenGui.IgnoreGuiInset = true
 
 local FONT_HEAD = Enum.Font.GothamMedium
 
-local aimTab = window:AddTab("AIM", "crosshair", "Twist of Fate aim controls")
+local aimTab = window:AddTab("AIM", "crosshair", "Twist of Fate controls")
 local aimGroup = aimTab:AddLeftGroupbox("TWIST OF FATE", "crosshair")
-aimGroup:AddLabel(aimHookAvailable and "ToF shot interception ready." or "Executor hook unavailable; Silent Aim may not work.")
-local silentAimOption = aimGroup:AddToggle("HangmaSilentAimToF", {
+aimGroup:AddLabel("Desktop: hold RMB and click LMB. Mobile: use the in-game action button.")
+local aimEnabledOption = aimGroup:AddToggle("HangmaSilentAimToF", {
     Text = "Silent Aim Twist of Fate",
-    Default = silentAimEnabled,
-    Callback = function(v)
-        silentAimEnabled = v
-        if AimHookState then AimHookState.enabled = v end
-        if not v then clearAimLaser() end
-        saveAll()
+    Default = false,
+    Callback = function(value)
+        ToFAimEnabled = value
+        ToFAimingHeld = false
+        if not value then clearToFAimLaser() end
     end,
 })
 local predictAimOption = aimGroup:AddToggle("HangmaPredictAimToF", {
     Text = "Predict Aim ToF",
-    Default = predictAimEnabled,
-    Callback = function(v)
-        predictAimEnabled = v
-        saveAll()
+    Default = false,
+    Callback = function(value)
+        ToFPredictEnabled = value
     end,
 })
-local aimLaserOption = aimGroup:AddToggle("HangmaAimLaserToF", {
+local laserAimOption = aimGroup:AddToggle("EnableLaserEffectToF", {
     Text = "Enable Laser Effect",
-    Default = aimLaserEnabled,
-    Callback = function(v)
-        aimLaserEnabled = v
-        if not v then clearAimLaser() end
-        saveAll()
+    Default = true,
+    Callback = function(value)
+        ToFLaserEnabled = value
+        if not value then clearToFAimLaser() end
     end,
 })
 
@@ -1199,9 +1156,8 @@ local function doReset()
     crosshairEnabled = false; fovEnabled = false; fullBrightEnabled = false
     skillcheckEnabled = false; skillcheckNotPerfectEnabled = false
     targetFOV = 100
-    silentAimEnabled = false; predictAimEnabled = false; aimLaserEnabled = true
-    if AimHookState then AimHookState.enabled = false end
-    clearAimLaser()
+    ToFAimEnabled = false; ToFPredictEnabled = false; ToFLaserEnabled = true; ToFAimingHeld = false
+    clearToFAimLaser()
     applyFullBright(false)
     saveAll()
     for obj in pairs(trapHighlights) do removeTrapHighlight(obj) end
@@ -1213,7 +1169,7 @@ local function doReset()
     updateESPPlayerUI(false); updateArrowVeilUI(false); updateESPPalletUI(false); updateESPWindowUI(false)
     updateESPHookUI(false); updateESPGenUI(false); updateESPGateUI(false)
     updateFOVUI(false); updateCrosshairUI(false); updateFullBrightUI(false)
-    silentAimOption:SetValue(false); predictAimOption:SetValue(false); aimLaserOption:SetValue(true)
+    aimEnabledOption:SetValue(false); predictAimOption:SetValue(false); laserAimOption:SetValue(true)
     updateSkillcheckUI(false); updateSkillcheckNotPerfectUI(false)
     fovInput:SetValue("100")
     cfgStatusLbl:SetText("CONFIG DIRESET")
