@@ -7666,6 +7666,7 @@ xpcall(function()
                 pcall(function() f:Destroy() end)
             end,
             SetText = function(t) apply(t) end,
+            SetVisible = function(v) f.Visible = v == true end,
         }
     end
     CUQYPUQYState.MakeFloat = MakeFloat
@@ -14351,10 +14352,20 @@ local function flipFeature(key)
     local control = ConfigCore.Controls[key]
     if control and control.Get and control.Set then control.Set(not control.Get()) end
 end
-Callbacks["Custom / Auto Parry V1"] = function() flipFeature("Survivor / Auto Parry V1 Enabled") end
-Callbacks["Custom / Auto Parry V2"] = function() flipFeature("Survivor / Auto Parry V2 Enabled") end
-Callbacks["Custom / Silent Aim TOF"] = function() flipFeature("Survivor / Enable Silent Aim TOF") end
-Callbacks["Custom / Silent Flashlight"] = function() flipFeature("Survivor / Silent Flashlight") end
+-- Tombol Custom pada kategori hanya mengaktifkan/menyembunyikan quick GUI
+-- yang namanya sesuai dengan fitur. Fitur diaktifkan dari quick GUI tersebut.
+Callbacks["Custom / Auto Parry V1"] = function()
+    if CUQYPUQYState.ToggleMobileCustom then CUQYPUQYState.ToggleMobileCustom("CUQY_Custom_AutoParryV1") end
+end
+Callbacks["Custom / Auto Parry V2"] = function()
+    if CUQYPUQYState.ToggleMobileCustom then CUQYPUQYState.ToggleMobileCustom("CUQY_Custom_AutoParryV2") end
+end
+Callbacks["Custom / Silent Aim TOF"] = function()
+    if CUQYPUQYState.ToggleMobileCustom then CUQYPUQYState.ToggleMobileCustom("CUQY_Custom_SilentAimTOF") end
+end
+Callbacks["Custom / Silent Flashlight"] = function()
+    if CUQYPUQYState.ToggleMobileCustom then CUQYPUQYState.ToggleMobileCustom("CUQY_Custom_SilentFlashlight") end
+end
 
 -- Auto Parry V1 callbacks connected to the imported original engine.
 local function parryApiV1() return getgenv().CUQYPUQY_AutoParryV1 end
@@ -15942,24 +15953,37 @@ showPage(PageData[3]) -- Survivor, sama seperti screenshot
 -- Mobile quick buttons: tombol CUSTOM selalu tersedia di layar touch.
 -- Tombol memakai callback toggle yang sama dengan kontrol pada kategori Survivor,
 -- sehingga state UI, backend fitur, dan konfigurasi tetap tersinkronisasi.
+local MobileCustomButtons = {}
+local MobileCustomVisible = {}
+
 local function createMobileCustomButtons()
     if not UserInputService.TouchEnabled then return end
     if not CUQYPUQYState.MakeFloat then return end
 
     local buttons = {
-        { name = "CUQY_Custom_AutoParryV1", key = "Survivor / Auto Parry V1 Enabled", pos = UDim2.new(0.82, 0, 0.54, 0) },
-        { name = "CUQY_Custom_AutoParryV2", key = "Survivor / Auto Parry V2 Enabled", pos = UDim2.new(0.82, 0, 0.63, 0) },
-        { name = "CUQY_Custom_SilentAimTOF", key = "Survivor / Enable Silent Aim TOF", pos = UDim2.new(0.82, 0, 0.72, 0) },
-        { name = "CUQY_Custom_SilentFlashlight", key = "Survivor / Silent Flashlight", pos = UDim2.new(0.82, 0, 0.81, 0) },
+        { name = "CUQY_Custom_AutoParryV1", label = "AUTO PARRY V1", key = "Survivor / Auto Parry V1 Enabled", pos = UDim2.new(0.82, 0, 0.54, 0) },
+        { name = "CUQY_Custom_AutoParryV2", label = "AUTO PARRY V2", key = "Survivor / Auto Parry V2 Enabled", pos = UDim2.new(0.82, 0, 0.63, 0) },
+        { name = "CUQY_Custom_SilentAimTOF", label = "SILENT AIM TOF", key = "Survivor / Enable Silent Aim TOF", pos = UDim2.new(0.82, 0, 0.72, 0) },
+        { name = "CUQY_Custom_SilentFlashlight", label = "SILENT FLASHLIGHT", key = "Survivor / Silent Flashlight", pos = UDim2.new(0.82, 0, 0.81, 0) },
     }
 
     for _, item in ipairs(buttons) do
-        CUQYPUQYState.MakeFloat(item.name, "CUSTOM", item.pos, function()
+        local button = CUQYPUQYState.MakeFloat(item.name, item.label, item.pos, function()
             local control = ConfigCore.Controls[item.key]
             if control and control.Get and control.Set then
                 pcall(function() control.Set(not control.Get()) end)
             end
         end)
+        MobileCustomButtons[item.name] = button
+        MobileCustomVisible[item.name] = false
+        button.SetVisible(false)
+    end
+
+    CUQYPUQYState.ToggleMobileCustom = function(name)
+        local button = MobileCustomButtons[name]
+        if not button then return end
+        MobileCustomVisible[name] = not MobileCustomVisible[name]
+        button.SetVisible(MobileCustomVisible[name])
     end
 end
 
