@@ -1159,6 +1159,7 @@ ConfigCore.Manager = {
     AutoSaveBusy = false,
     AutoSaveToken = 0,
 }
+ConfigCore.UIState = ConfigCore.UIState or {}
 do
 local ConfigManager = ConfigCore.Manager
 
@@ -1261,7 +1262,7 @@ function ConfigCore.encodeConfigValue(value)
 end
 
 function ConfigManager.Snapshot(name, preserveToggles)
-    local snapshot = { _version = 2, _timestamp = os.time(), _name = name, _controls = {} }
+    local snapshot = { _version = 2, _timestamp = os.time(), _name = name, _controls = {}, _ui = ConfigCore.UIState or {} }
     local merged = {}
     for key, value in pairs(ConfigPending) do
         if type(key) == "string" then merged[key] = value end
@@ -1423,10 +1424,10 @@ end
 
 local function applyLastSnapshot(snapshot)
     if type(snapshot) ~= "table" or type(snapshot._controls) ~= "table" then return 0 end
+    ConfigCore.UIState = type(snapshot._ui) == "table" and snapshot._ui or (ConfigCore.UIState or {})
     local applied = 0
     for key, value in pairs(snapshot._controls) do
-        -- Jenis killer wajib diaktifkan manual setiap execute; jangan auto-aktifkan dari save terakhir.
-        if key ~= "Killer / Killer Type Detector" and type(key) == "string" and not ConfigCore.isManagerKey(key) then
+        if type(key) == "string" and not ConfigCore.isManagerKey(key) then
             local color = ConfigCore.toColor3(value)
             if color then value = color end
             local control = ConfigCore.Controls[key]
@@ -8031,6 +8032,9 @@ local cameraFovState = {
     LockEnabled = false,
     LockValue = 80,
     OriginalByCamera = setmetatable({}, { __mode = "k" }),
+    LastCamera = nil,
+    LastAppliedFov = nil,
+    ExternalZoomUntil = 0,
 }
 
 CreateToggle(VisualCamera, "Custom FOV", false, function(enabled)
@@ -8060,20 +8064,33 @@ RunService:BindToRenderStep("cuqy_CameraControls", Enum.RenderPriority.Last.Valu
         targetFov = cameraFovState.CustomValue
     end
 
-    if targetFov then
+    -- Saat game mengubah FOV karena zoom/aim, jangan melawannya.
+    -- Perubahan yang tidak berasal dari write terakhir kita dianggap sebagai zoom bawaan game.
+    if cameraFovState.LastCamera ~= cam then
+        cameraFovState.LastCamera = cam
+        cameraFovState.LastAppliedFov = nil
+        cameraFovState.ExternalZoomUntil = 0
+    elseif cameraFovState.LastAppliedFov
+        and math.abs(cam.FieldOfView - cameraFovState.LastAppliedFov) > 1.5 then
+        cameraFovState.ExternalZoomUntil = os.clock() + 0.35
+    end
+
+    if targetFov and os.clock() >= cameraFovState.ExternalZoomUntil then
         if cameraFovState.OriginalByCamera[cam] == nil then
             cameraFovState.OriginalByCamera[cam] = cam.FieldOfView
         end
         if math.abs(cam.FieldOfView - targetFov) > 0.05 then
             cam.FieldOfView = targetFov
         end
-    elseif next(cameraFovState.OriginalByCamera) ~= nil then
+        cameraFovState.LastAppliedFov = targetFov
+    elseif not targetFov and next(cameraFovState.OriginalByCamera) ~= nil then
         for savedCamera, originalFov in pairs(cameraFovState.OriginalByCamera) do
             if savedCamera then
                 pcall(function() savedCamera.FieldOfView = originalFov end)
             end
             cameraFovState.OriginalByCamera[savedCamera] = nil
         end
+        cameraFovState.LastAppliedFov = nil
     end
 end)
     end, onBlockError("field of view"))
@@ -8087,7 +8104,12 @@ xpcall(function()
         if not ST.On then return end
         local cam = workspace.CurrentCamera
         if not cam then return end
-        cam.CFrame = cam.CFrame * CFrame.new(0, 0, 0, 1, 0, 0, 0, ST.Amount, 0, 0, 0, 1)
+        -- Ambil rotasi kamera yang sudah dinormalisasi setiap frame.
+        -- Jangan mengalikan hasil stretch frame sebelumnya karena itu menyebabkan twist/drift saat aim.
+        local base = cam.CFrame
+        local rotation = base.Rotation
+        cam.CFrame = CFrame.new(base.Position) * rotation
+            * CFrame.new(0, 0, 0, 1, 0, 0, 0, ST.Amount, 0, 0, 0, 1)
     end)
     local StretchSection = CreateSection(VisualTab, "CAMERA STRETCH", false)
     CreateToggle(StretchSection, "Camera Stretch", false, function(v) ST.On = v end)
@@ -10499,6 +10521,23 @@ UserInputService.InputBegan:Connect(function(input, processed)
                 if pageData.Name == pageName and ConfigCore.ShowPage then ConfigCore.ShowPage(pageData); return end
             end
         end
+    end
+end)
+
+-- PC cursor lock/unlock: tekan Alt untuk mengunci atau melepaskan cursor.
+local cursorLocked = false
+local function setCursorLocked(value)
+    cursorLocked = value == true
+    pcall(function()
+        UserInputService.MouseBehavior = cursorLocked and Enum.MouseBehavior.LockCenter or Enum.MouseBehavior.Default
+        UserInputService.MouseIconEnabled = not cursorLocked
+    end)
+end
+UserInputService.InputBegan:Connect(function(input, processed)
+    if processed or not UserInputService.KeyboardEnabled then return end
+    if UserInputService:GetFocusedTextBox() then return end
+    if input.KeyCode == Enum.KeyCode.LeftAlt or input.KeyCode == Enum.KeyCode.RightAlt then
+        setCursorLocked(not cursorLocked)
     end
 end)
 
@@ -16069,9 +16108,10 @@ KillerTypeDetector.Popup = make("Frame", {
     Name = "KillerTypePopup",
     AnchorPoint = Vector2.new(1, 0),
     Position = UDim2.new(1, -12, 0, 12),
-    Size = UDim2.fromOffset(190, 40),
-    BackgroundColor3 = Theme.Panel,
+    Size = UDim2.fromOffset(192, 42),
+    BackgroundColor3 = Color3.fromRGB(0, 0, 0),
     BorderSizePixel = 0,
+    Active = true,
     Visible = false,
     ZIndex = 80,
 }, ScreenGui)
@@ -16089,6 +16129,47 @@ KillerTypeDetector.Label = make("TextLabel", {
     TextTruncate = Enum.TextTruncate.AtEnd,
     ZIndex = 81,
 }, KillerTypeDetector.Popup)
+
+-- Panel Jenis Killer dapat dipindahkan dengan touch/mouse; posisinya masuk config terakhir.
+do
+    local panel = KillerTypeDetector.Popup
+    local dragging, moved = false, false
+    local startInput, startPosition
+    local function pointerInput(input)
+        return input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch
+    end
+    panel.InputBegan:Connect(function(input)
+        if not pointerInput(input) then return end
+        dragging, moved = true, false
+        startInput, startPosition = input, panel.Position
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if not dragging then return end
+        local isMove = input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch
+        if not isMove then return end
+        local delta = input.Position - startInput.Position
+        if delta.Magnitude > 5 then moved = true end
+        if moved then
+            panel.Position = UDim2.new(
+                startPosition.X.Scale, startPosition.X.Offset + delta.X,
+                startPosition.Y.Scale, startPosition.Y.Offset + delta.Y
+            )
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if not dragging or input ~= startInput then return end
+        dragging = false
+        if moved then
+            ConfigCore.UIState.KillerTypePosition = {
+                xs = panel.Position.X.Scale, xo = panel.Position.X.Offset,
+                ys = panel.Position.Y.Scale, yo = panel.Position.Y.Offset,
+            }
+            if ConfigCore.ScheduleAutoSave then ConfigCore.ScheduleAutoSave() end
+        end
+    end)
+end
 
 KillerTypeDetector.SetEnabled = function(value)
     KillerTypeDetector.Enabled = value == true
@@ -16147,6 +16228,16 @@ end
 createMobileCustomButtons()
 -- Pulihkan setting terakhir setelah seluruh callback fitur terdaftar.
 ConfigCore.Manager.RunAutoLoad()
+-- Pulihkan posisi panel Jenis Killer yang terakhir disimpan.
+do
+    local saved = ConfigCore.UIState and ConfigCore.UIState.KillerTypePosition
+    if type(saved) == "table" and KillerTypeDetector.Popup then
+        KillerTypeDetector.Popup.Position = UDim2.new(
+            tonumber(saved.xs) or 1, tonumber(saved.xo) or -12,
+            tonumber(saved.ys) or 0, tonumber(saved.yo) or 12
+        )
+    end
+end
 -- Startup tetap tertutup; user membuka menu lewat logo floating.
 if ConfigCore.MinimizeMenu then ConfigCore.MinimizeMenu() end
 
