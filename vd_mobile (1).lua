@@ -53,6 +53,15 @@ local defaultConfig = {
     skillcheckEnabled           = false,
     skillcheckNotPerfectEnabled = false,
     targetFOV               = 100,
+    pistolSilentAim         = false,
+    pistolPredict           = false,
+    pistolBlockKnocked      = false,
+    pistolBlockBullets      = false,
+    pistolLockAim           = false,
+    pistolWallcheck         = false,
+    pistolLaser             = true,
+    pistolFlashSilent       = false,
+    pistolFlashHeadOffset   = 1.5,
 }
 
 local function saveConfig(cfg)
@@ -93,6 +102,23 @@ local fovEnabled              = cfg.fovEnabled
 local skillcheckEnabled           = cfg.skillcheckEnabled
 local skillcheckNotPerfectEnabled = cfg.skillcheckNotPerfectEnabled
 local fullBrightEnabled           = cfg.fullBrightEnabled == true
+
+local pistolSilentAim = cfg.pistolSilentAim == true
+local pistolPredict = cfg.pistolPredict == true
+local pistolBlockKnocked = cfg.pistolBlockKnocked == true
+local pistolBlockBullets = cfg.pistolBlockBullets == true
+local pistolLockAim = cfg.pistolLockAim == true
+local pistolWallcheck = cfg.pistolWallcheck == true
+local pistolLaserEnabled = cfg.pistolLaser ~= false
+local pistolFlashSilent = cfg.pistolFlashSilent == true
+local pistolFlashHeadOffset = tonumber(cfg.pistolFlashHeadOffset) or 1.5
+local pistolAimHeld, pistolFlashHeld = false, false
+local pistolLaserPart, pistolBlockHookState = nil, nil
+local pistolBlockHookFailed = false
+local clearPistolLaser = nil
+local pistolSilentOption, pistolPredictOption, pistolKnockedOption = nil, nil, nil
+local pistolBlockBulletOption, pistolLockOption, pistolWallcheckOption = nil, nil, nil
+local pistolLaserOption, pistolFlashOption, pistolOffsetOption = nil, nil, nil
 
 -- Snapshot only the Lighting properties this feature changes. This lets the
 -- toggle and unload path restore the values that were present when the script started.
@@ -150,6 +176,15 @@ local function saveAll()
         skillcheckEnabled           = skillcheckEnabled,
         skillcheckNotPerfectEnabled = skillcheckNotPerfectEnabled,
         targetFOV               = targetFOV,
+        pistolSilentAim         = pistolSilentAim,
+        pistolPredict           = pistolPredict,
+        pistolBlockKnocked      = pistolBlockKnocked,
+        pistolBlockBullets      = pistolBlockBullets,
+        pistolLockAim           = pistolLockAim,
+        pistolWallcheck         = pistolWallcheck,
+        pistolLaser             = pistolLaserEnabled,
+        pistolFlashSilent       = pistolFlashSilent,
+        pistolFlashHeadOffset   = pistolFlashHeadOffset,
     })
 end
 
@@ -457,6 +492,14 @@ local scpHighlights     = {}
 
 local function _doUnload()
     ScriptRunning = false
+    pistolAimHeld, pistolFlashHeld = false, false
+    local blockState = pistolBlockHookState or _G.HANGMA_TOF_BLOCK_HOOK
+    if type(blockState) == "table" then
+        blockState.enabled = false
+        blockState.active = false
+    end
+    if clearPistolLaser then pcall(clearPistolLaser) end
+    _G.HANGMA_TOF_CLEAR_LASER = nil
     applyFullBright(false)
     pcall(function()
         if Camera and not aimZoomActive then Camera.FieldOfView = defaultFOV end
@@ -912,6 +955,432 @@ controlGroup:AddParagraph({
 })
 local cfgStatusLbl = controlGroup:AddLabel("CONFIG TERSIMPAN OTOMATIS")
 
+-- ========================
+-- SILENT AIM (PISTOL) — additive module ported from Aeris Hub
+-- ========================
+local pistolVelocityCache = {}
+
+local function getToFRemote()
+    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    local items = remotes and remotes:FindFirstChild("Items")
+    local weapon = items and items:FindFirstChild("Twist of Fate")
+    local fireRemote = weapon and weapon:FindFirstChild("Fire")
+    if fireRemote and fireRemote:IsA("RemoteEvent") then return fireRemote end
+    return nil
+end
+
+local function getToFGun()
+    local character = LocalPlayer.Character
+    if not character then return nil end
+    local weapon = character:FindFirstChild("Twist of Fate", true)
+    if not weapon then return nil end
+    local rightArm = weapon:FindFirstChild("Right Arm")
+    if rightArm then
+        local gun = rightArm:FindFirstChild("gun") or rightArm:FindFirstChild("EmperorGun")
+        if gun then return gun end
+    end
+    return weapon
+end
+
+local function getObjectPosition(object)
+    if not object then return nil end
+    if object:IsA("BasePart") then return object.Position end
+    local ok, pivot = pcall(function() return object:GetPivot() end)
+    if ok and pivot then return pivot.Position end
+    local part = object:FindFirstChildWhichIsA("BasePart", true)
+    return part and part.Position or nil
+end
+
+local function pistolIsVisible(origin, targetPosition, targetCharacter)
+    local direction = targetPosition - origin
+    if direction.Magnitude < 0.1 then return true end
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.IgnoreWater = true
+    local ignore = {}
+    if LocalPlayer.Character then table.insert(ignore, LocalPlayer.Character) end
+    if targetCharacter then table.insert(ignore, targetCharacter) end
+    if pistolLaserPart then table.insert(ignore, pistolLaserPart) end
+    params.FilterDescendantsInstances = ignore
+    return workspace:Raycast(origin, direction, params) == nil
+end
+
+local function pistolVelocity(player, root)
+    local now = tick()
+    local position = root.Position
+    local sample = pistolVelocityCache[player]
+    local rawVelocity = root.AssemblyLinearVelocity
+    if rawVelocity.Magnitude < 0.001 then rawVelocity = root.Velocity end
+    if sample then
+        local dt = now - sample.time
+        if dt > 0.001 and dt < 0.1 then
+            local measured = (position - sample.position) / dt
+            rawVelocity = sample.velocity:Lerp(measured, 0.4)
+        end
+    end
+    pistolVelocityCache[player] = {position = position, velocity = rawVelocity, time = now}
+    return rawVelocity
+end
+
+local function predictPistolPosition(origin, targetPart, targetPlayer)
+    local position = targetPart.Position
+    if not pistolPredict or (position - origin).Magnitude < 8 then return position end
+    local root = targetPlayer.Character and targetPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not root then return position end
+    local velocity = pistolVelocity(targetPlayer, root)
+    local relative = position - origin
+    local speed = 500
+    local a = velocity:Dot(velocity) - speed * speed
+    local b = 2 * relative:Dot(velocity)
+    local c = relative:Dot(relative)
+    local travelTime = nil
+    if math.abs(a) < 0.01 then
+        if math.abs(b) > 0.01 then travelTime = -c / b end
+    else
+        local discriminant = b * b - 4 * a * c
+        if discriminant >= 0 then
+            local rootDisc = math.sqrt(discriminant)
+            local t1 = (-b - rootDisc) / (2 * a)
+            local t2 = (-b + rootDisc) / (2 * a)
+            if t1 > 0.001 then travelTime = t1 elseif t2 > 0.001 then travelTime = t2 end
+        end
+    end
+    if travelTime and travelTime > 0 and travelTime < 3 then
+        return position + velocity * 0.85 * travelTime
+    end
+    return position
+end
+
+local function getPistolTarget()
+    local localCharacter = LocalPlayer.Character
+    local localRoot = localCharacter and localCharacter:FindFirstChild("HumanoidRootPart")
+    local gun = getToFGun()
+    local gunPosition = getObjectPosition(gun)
+    if not localCharacter or not localRoot or not gun then return nil end
+    local origin = gunPosition or (localRoot.Position + Vector3.new(0, 1.5, 0))
+    local targetTeam = isKillerTeam(LocalPlayer) and "Survivors" or "Killer"
+    local camera = workspace.CurrentCamera
+    local bestPlayer, bestCharacter, bestPart = nil, nil, nil
+    local bestDistance = math.huge
+    local bestDot = 0.5
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Team and player.Team.Name == targetTeam and player.Character then
+            local character = player.Character
+            local humanoid = character:FindFirstChildOfClass("Humanoid")
+            local targetPart = character:FindFirstChild("Torso") or character:FindFirstChild("UpperTorso") or character:FindFirstChild("HumanoidRootPart")
+            if targetPart and (not humanoid or humanoid.Health > 0) then
+                local distance = (targetPart.Position - localRoot.Position).Magnitude
+                if targetTeam == "Survivors" and camera then
+                    local delta = targetPart.Position - camera.CFrame.Position
+                    if delta.Magnitude > 0.001 then
+                        local dot = camera.CFrame.LookVector:Dot(delta.Unit)
+                        if dot > bestDot then
+                            bestDot = dot
+                            bestPlayer, bestCharacter, bestPart = player, character, targetPart
+                        end
+                    end
+                elseif distance < bestDistance then
+                    bestDistance = distance
+                    bestPlayer, bestCharacter, bestPart = player, character, targetPart
+                end
+            end
+        end
+    end
+    if not bestPart then return nil end
+    if pistolWallcheck and not pistolIsVisible(origin, bestPart.Position, bestCharacter) then return nil end
+    local aimPosition = predictPistolPosition(origin, bestPart, bestPlayer)
+    return bestPlayer, bestCharacter, bestPart, gun, origin, aimPosition
+end
+
+local function getFlashlightTarget()
+    local localCharacter = LocalPlayer.Character
+    local localRoot = localCharacter and localCharacter:FindFirstChild("HumanoidRootPart")
+    if not localRoot then return nil end
+    local bestRoot, bestDistance = nil, math.huge
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Team and player.Team.Name == "Killer" and player.Character then
+            local character = player.Character
+            local humanoid = character:FindFirstChildOfClass("Humanoid")
+            local root = character:FindFirstChild("HumanoidRootPart")
+            local knocked = GetGameValue(character, "Knocked") == true or GetGameValue(character, "IsHooked") == true
+            if humanoid and humanoid.Health > 0 and root and not knocked then
+                local distance = (root.Position - localRoot.Position).Magnitude
+                if distance < bestDistance then
+                    bestDistance = distance
+                    bestRoot = root
+                end
+            end
+        end
+    end
+    return bestRoot
+end
+
+local function setPistolLaserVisible(visible)
+    if not pistolLaserPart then return end
+    pistolLaserPart.Transparency = visible and 0 or 1
+end
+
+local function updatePistolLaser(origin, destination)
+    if not pistolLaserPart then
+        local laser = Instance.new("Part")
+        laser.Name = "HangmaToFLaser"
+        laser.Anchored = true
+        laser.CanCollide = false
+        laser.CanTouch = false
+        laser.CanQuery = false
+        laser.CastShadow = false
+        laser.Material = Enum.Material.Neon
+        laser.Color = Color3.fromRGB(255, 50, 50)
+        laser.Transparency = 1
+        laser.Parent = workspace
+        pistolLaserPart = laser
+    end
+    local distance = (destination - origin).Magnitude
+    if distance < 0.01 then return end
+    pistolLaserPart.Size = Vector3.new(0.05, 0.05, distance)
+    pistolLaserPart.CFrame = CFrame.new((origin + destination) / 2, destination)
+    pistolLaserPart.Transparency = 0
+end
+
+clearPistolLaser = function()
+    if pistolLaserPart then
+        pcall(function() pistolLaserPart:Destroy() end)
+        pistolLaserPart = nil
+    end
+end
+_G.HANGMA_TOF_CLEAR_LASER = clearPistolLaser
+
+local function isExactToFRemote(remote)
+    if not remote or not ReplicatedStorage then return false end
+    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    local items = remotes and remotes:FindFirstChild("Items")
+    local weapon = items and items:FindFirstChild("Twist of Fate")
+    return weapon ~= nil and remote == weapon:FindFirstChild("Fire")
+end
+
+local function ensurePistolBulletBlockHook()
+    local existing = _G.HANGMA_TOF_BLOCK_HOOK
+    if type(existing) == "table" and existing.installed and type(existing.original) == "function" then
+        pistolBlockHookState = existing
+        existing.active = true
+        existing.enabled = pistolBlockBullets
+        return true
+    end
+    if type(hookmetamethod) ~= "function" then
+        if not pistolBlockHookFailed then
+            warn("[HANGMA AIM] Executor tidak menyediakan hookmetamethod; Block Peluru tidak dapat dipasang.")
+        end
+        pistolBlockHookFailed = true
+        return false
+    end
+    local state = {active = true, enabled = pistolBlockBullets, internalFire = false, installed = false, original = nil}
+    local wrap = function(self, ...)
+        local method = nil
+        if type(getnamecallmethod) == "function" then
+            pcall(function() method = getnamecallmethod() end)
+        end
+        local calledByExecutor = false
+        if type(checkcaller) == "function" then
+            pcall(function() calledByExecutor = checkcaller() end)
+        end
+        if state.active and state.enabled and not state.internalFire and not calledByExecutor
+            and method and string.lower(method) == "fireserver" and isExactToFRemote(self) then
+            return nil
+        end
+        return state.original(self, ...)
+    end
+    local closure = type(newcclosure) == "function" and newcclosure(wrap) or wrap
+    local ok, original = pcall(function()
+        return hookmetamethod(game, "__namecall", closure)
+    end)
+    if not ok or type(original) ~= "function" then
+        state.active = false
+        state.enabled = false
+        if not pistolBlockHookFailed then warn("[HANGMA AIM] Gagal memasang hook khusus ToF: " .. tostring(original)) end
+        pistolBlockHookFailed = true
+        return false
+    end
+    state.original = original
+    state.installed = true
+    _G.HANGMA_TOF_BLOCK_HOOK = state
+    pistolBlockHookState = state
+    return true
+end
+
+local function doSilentPistolShot()
+    if not ScriptRunning or not pistolSilentAim or not pistolAimHeld then return end
+    local character = LocalPlayer.Character
+    if pistolBlockKnocked and character then
+        local knocked = GetGameValue(character, "Knocked") == true or GetGameValue(character, "IsHooked") == true
+        if knocked then return end
+    end
+    local remote = getToFRemote()
+    if not remote then return end
+    local _, _, _, gun, origin, aimPosition = getPistolTarget()
+    if not gun or not origin or not aimPosition then return end
+    local direction = aimPosition - origin
+    if direction.Magnitude < 0.001 then return end
+    if pistolBlockHookState then pistolBlockHookState.internalFire = true end
+    pcall(function() remote:FireServer(gun, direction.Unit) end)
+    if pistolBlockHookState then pistolBlockHookState.internalFire = false end
+end
+
+local function setPistolAimHold(held)
+    pistolAimHeld = held
+    pistolFlashHeld = held and pistolFlashSilent
+    if not held then setPistolLaserVisible(false) end
+end
+
+local function bindPistolMobileGui(mobileGui)
+    if not ScriptRunning or not mobileGui or mobileGui:GetAttribute("HangmaToFBound") then return end
+    mobileGui:SetAttribute("HangmaToFBound", true)
+    local controls = mobileGui:FindFirstChild("Controls") or mobileGui:WaitForChild("Controls", 5)
+    local fireGui = controls and (controls:FindFirstChild("Gui-mob") or controls:WaitForChild("Gui-mob", 5))
+    if not fireGui or not ScriptRunning then return end
+    _trackConn(fireGui.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            setPistolAimHold(true)
+        end
+    end))
+    _trackConn(fireGui.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            doSilentPistolShot()
+            setPistolAimHold(false)
+        end
+    end))
+end
+
+local function updatePistolAim()
+    if not ScriptRunning then return end
+    if pistolBlockBullets and not pistolBlockHookState and not pistolBlockHookFailed then ensurePistolBulletBlockHook() end
+    if pistolSilentAim and pistolAimHeld then
+        local _, _, _, _, origin, aimPosition = getPistolTarget()
+        if origin and aimPosition then
+            if pistolLockAim then
+                local camera = workspace.CurrentCamera
+                if camera then
+                    local look = CFrame.lookAt(camera.CFrame.Position, aimPosition)
+                    camera.CFrame = camera.CFrame:Lerp(look, 0.15)
+                end
+            end
+            if pistolLaserEnabled then updatePistolLaser(origin, aimPosition) else setPistolLaserVisible(false) end
+        else
+            setPistolLaserVisible(false)
+        end
+    elseif pistolFlashSilent and pistolFlashHeld then
+        local target = getFlashlightTarget()
+        local camera = workspace.CurrentCamera
+        if target and camera then
+            local aimPosition = target.Position + Vector3.new(0, pistolFlashHeadOffset, 0)
+            camera.CFrame = camera.CFrame:Lerp(CFrame.lookAt(camera.CFrame.Position, aimPosition), 0.5)
+        end
+        setPistolLaserVisible(false)
+    else
+        setPistolLaserVisible(false)
+    end
+end
+
+local function savePistolConfig()
+    saveAll()
+end
+
+local pistolAimTab, pistolAimGroup
+local pistolUIOk, pistolUIError = pcall(function()
+    pistolAimTab = window:AddTab("AIM", "crosshair", "Silent Aim dan kontrol ToF")
+    pistolAimGroup = pistolAimTab:AddLeftGroupbox("Silent Aim (Pistol)", "crosshair")
+    pistolSilentOption = pistolAimGroup:AddToggle("HangmaPistolSilentAim", {
+        Text = "Silent Aim Twist of Fate", Default = pistolSilentAim,
+        Callback = function(value)
+            pistolSilentAim = value == true
+            if not pistolSilentAim then setPistolLaserVisible(false) end
+            savePistolConfig()
+        end,
+    })
+    pistolPredictOption = pistolAimGroup:AddToggle("HangmaPistolPredict", {
+        Text = "Predict Aim ToF", Default = pistolPredict,
+        Callback = function(value) pistolPredict = value == true; savePistolConfig() end,
+    })
+    pistolKnockedOption = pistolAimGroup:AddToggle("HangmaPistolBlockKnocked", {
+        Text = "Block aim Knocked", Default = pistolBlockKnocked,
+        Callback = function(value) pistolBlockKnocked = value == true; savePistolConfig() end,
+    })
+    pistolBlockBulletOption = pistolAimGroup:AddToggle("HangmaPistolBlockBullets", {
+        Text = "Block Peluru (TOF)", Default = pistolBlockBullets,
+        Callback = function(value)
+            pistolBlockBullets = value == true
+            if pistolBlockBullets then
+                local ok = ensurePistolBulletBlockHook()
+                if not ok then warn("[HANGMA AIM] Block Peluru tidak aktif karena hook tidak tersedia.") end
+            elseif pistolBlockHookState then
+                pistolBlockHookState.enabled = false
+            end
+            savePistolConfig()
+        end,
+    })
+    pistolLockOption = pistolAimGroup:AddToggle("HangmaPistolLockAim", {
+        Text = "Lock Aim (Twist of Fate)", Default = pistolLockAim,
+        Callback = function(value) pistolLockAim = value == true; savePistolConfig() end,
+    })
+    pistolWallcheckOption = pistolAimGroup:AddToggle("HangmaPistolWallcheck", {
+        Text = "Wallcheck", Default = pistolWallcheck,
+        Callback = function(value) pistolWallcheck = value == true; savePistolConfig() end,
+    })
+    pistolLaserOption = pistolAimGroup:AddToggle("HangmaPistolLaser", {
+        Text = "Enable Laser Effect", Default = pistolLaserEnabled,
+        Callback = function(value)
+            pistolLaserEnabled = value == true
+            if not pistolLaserEnabled then setPistolLaserVisible(false) end
+            savePistolConfig()
+        end,
+    })
+    pistolFlashOption = pistolAimGroup:AddToggle("HangmaPistolFlashSilent", {
+        Text = "Silent Aim Flashlight", Default = pistolFlashSilent,
+        Callback = function(value)
+            pistolFlashSilent = value == true
+            if not pistolFlashSilent then pistolFlashHeld = false end
+            savePistolConfig()
+        end,
+    })
+    pistolOffsetOption = pistolAimGroup:AddSlider("HangmaPistolFlashHeadOffset", {
+        Text = "FlashHeadOffset", Min = 0, Max = 15, Default = pistolFlashHeadOffset,
+        Rounding = 1, Callback = function(value)
+            pistolFlashHeadOffset = tonumber(value) or 1.5
+            savePistolConfig()
+        end,
+    })
+    _trackConn(UserInputService.InputBegan:Connect(function(input, gameProcessed)
+        if gameProcessed then return end
+        if input.UserInputType == Enum.UserInputType.MouseButton2 then
+            setPistolAimHold(true)
+        elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
+            doSilentPistolShot()
+        end
+    end))
+    _trackConn(UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton2 then setPistolAimHold(false) end
+    end))
+    _trackConn(RunService.Heartbeat:Connect(updatePistolAim))
+    _trackConn(LocalPlayer.CharacterAdded:Connect(function()
+        pistolVelocityCache = {}
+        setPistolAimHold(false)
+        clearPistolLaser()
+    end))
+    for _, child in ipairs(PlayerGui:GetChildren()) do
+        if child.Name == "Survivor-mob" or child.Name == "Killer-mob" then
+            task.spawn(bindPistolMobileGui, child)
+        end
+    end
+    _trackConn(PlayerGui.ChildAdded:Connect(function(child)
+        if child.Name == "Survivor-mob" or child.Name == "Killer-mob" then
+            task.spawn(bindPistolMobileGui, child)
+        end
+    end))
+    if pistolBlockBullets then ensurePistolBulletBlockHook() end
+end)
+if not pistolUIOk then
+    warn("[HANGMA AIM] UI aim tidak berhasil dibuat; menu dasar tetap dipertahankan: " .. tostring(pistolUIError))
+end
+
 local function doReset()
     espPlayer = false; arrowVeilEnabled = false; espPallet = false; espWindow = false
     clearAllAnimationArrowLines()
@@ -922,6 +1391,13 @@ local function doReset()
     crosshairEnabled = false; fovEnabled = false; fullBrightEnabled = false
     skillcheckEnabled = false; skillcheckNotPerfectEnabled = false
     targetFOV = 100
+    pistolSilentAim = false; pistolPredict = false; pistolBlockKnocked = false
+    pistolBlockBullets = false; pistolLockAim = false; pistolWallcheck = false
+    pistolLaserEnabled = true; pistolFlashSilent = false; pistolFlashHeadOffset = 1.5
+    pistolAimHeld, pistolFlashHeld = false, false
+    local blockState = pistolBlockHookState or _G.HANGMA_TOF_BLOCK_HOOK
+    if type(blockState) == "table" then blockState.enabled = false end
+    if clearPistolLaser then pcall(clearPistolLaser) end
     applyFullBright(false)
     saveAll()
     for obj in pairs(trapHighlights) do removeTrapHighlight(obj) end
@@ -934,6 +1410,15 @@ local function doReset()
     updateESPHookUI(false); updateESPGenUI(false); updateESPGateUI(false)
     updateFOVUI(false); updateCrosshairUI(false); updateFullBrightUI(false)
     updateSkillcheckUI(false); updateSkillcheckNotPerfectUI(false)
+    if pistolSilentOption then pistolSilentOption:SetValue(false) end
+    if pistolPredictOption then pistolPredictOption:SetValue(false) end
+    if pistolKnockedOption then pistolKnockedOption:SetValue(false) end
+    if pistolBlockBulletOption then pistolBlockBulletOption:SetValue(false) end
+    if pistolLockOption then pistolLockOption:SetValue(false) end
+    if pistolWallcheckOption then pistolWallcheckOption:SetValue(false) end
+    if pistolLaserOption then pistolLaserOption:SetValue(true) end
+    if pistolFlashOption then pistolFlashOption:SetValue(false) end
+    if pistolOffsetOption then pistolOffsetOption:SetValue(1.5) end
     fovInput:SetValue("100")
     cfgStatusLbl:SetText("CONFIG DIRESET")
     task.delay(2, function()
