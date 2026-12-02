@@ -50,6 +50,10 @@ local defaultConfig = {
     crosshairEnabled        = false,
     fovEnabled              = false,
     fullBrightEnabled       = false,
+    worldTimeOfDay          = 14,
+    worldNoFog              = false,
+    worldNoShadow           = false,
+    worldLowGFX             = false,
     skillcheckEnabled           = false,
     skillcheckNotPerfectEnabled = false,
     targetFOV               = 100,
@@ -102,6 +106,14 @@ local fovEnabled              = cfg.fovEnabled
 local skillcheckEnabled           = cfg.skillcheckEnabled
 local skillcheckNotPerfectEnabled = cfg.skillcheckNotPerfectEnabled
 local fullBrightEnabled           = cfg.fullBrightEnabled == true
+local worldTimeOfDay              = tonumber(cfg.worldTimeOfDay) or 14
+local worldNoFog                   = cfg.worldNoFog == true
+local worldNoShadow                = cfg.worldNoShadow == true
+local worldLowGFXEnabled           = cfg.worldLowGFX == true
+local worldAtmosphereOriginals     = {}
+local worldLowGFXSaved             = {}
+local worldLowGFXSeen              = {}
+local restoreWorldLowGFX           = nil
 
 local pistolSilentAim = cfg.pistolSilentAim == true
 local pistolPredict = cfg.pistolPredict == true
@@ -138,20 +150,61 @@ for property in pairs(fullBrightValues) do
     local ok, value = pcall(function() return Lighting[property] end)
     if ok then originalLighting[property] = value end
 end
+pcall(function()
+    originalLighting.FogStart = Lighting.FogStart
+    originalLighting.FogColor = Lighting.FogColor
+end)
+
+local function captureWorldAtmosphere(atmosphere)
+    if not atmosphere or worldAtmosphereOriginals[atmosphere] then return end
+    local ok, values = pcall(function()
+        return {
+            Density = atmosphere.Density,
+            Offset = atmosphere.Offset,
+            Glare = atmosphere.Glare,
+            Haze = atmosphere.Haze,
+        }
+    end)
+    if ok then worldAtmosphereOriginals[atmosphere] = values end
+end
+for _, child in ipairs(Lighting:GetChildren()) do
+    if child:IsA("Atmosphere") then captureWorldAtmosphere(child) end
+end
 
 local function applyFullBright(enabled)
+    fullBrightEnabled = enabled == true
     for property, brightValue in pairs(fullBrightValues) do
-        local value = enabled and brightValue or originalLighting[property]
-        -- Lua's `and/or` idiom cannot represent false, so preserve GlobalShadows=false explicitly.
-        if enabled and property == "GlobalShadows" then value = false end
-        if value ~= nil then
-            pcall(function() Lighting[property] = value end)
+        local value = fullBrightEnabled and brightValue or originalLighting[property]
+        if property == "ClockTime" then
+            value = fullBrightEnabled and worldTimeOfDay or originalLighting[property]
+        elseif property == "FogEnd" then
+            value = (fullBrightEnabled or worldNoFog) and 100000 or originalLighting[property]
+        elseif property == "GlobalShadows" then
+            value = (fullBrightEnabled or worldNoShadow) and false or originalLighting[property]
+            if fullBrightEnabled or worldNoShadow then value = false end
+        end
+        if value ~= nil then pcall(function() Lighting[property] = value end) end
+    end
+    if originalLighting.FogStart ~= nil then
+        pcall(function() Lighting.FogStart = worldNoFog and 0 or originalLighting.FogStart end)
+    end
+    if originalLighting.FogColor ~= nil then
+        pcall(function() Lighting.FogColor = worldNoFog and Color3.fromRGB(255, 255, 255) or originalLighting.FogColor end)
+    end
+    for atmosphere, saved in pairs(worldAtmosphereOriginals) do
+        if atmosphere and atmosphere.Parent then
+            pcall(function()
+                atmosphere.Density = worldNoFog and 0 or saved.Density
+                atmosphere.Offset = worldNoFog and 0 or saved.Offset
+                atmosphere.Glare = worldNoFog and 0 or saved.Glare
+                atmosphere.Haze = worldNoFog and 0 or saved.Haze
+            end)
         end
     end
 end
 
-if fullBrightEnabled then
-    applyFullBright(true)
+if fullBrightEnabled or worldNoFog or worldNoShadow then
+    applyFullBright(fullBrightEnabled)
 end
 
 local isMouseDown      = false
@@ -173,6 +226,10 @@ local function saveAll()
         crosshairEnabled        = crosshairEnabled,
         fovEnabled              = fovEnabled,
         fullBrightEnabled       = fullBrightEnabled,
+        worldTimeOfDay          = worldTimeOfDay,
+        worldNoFog              = worldNoFog,
+        worldNoShadow           = worldNoShadow,
+        worldLowGFX             = worldLowGFXEnabled,
         skillcheckEnabled           = skillcheckEnabled,
         skillcheckNotPerfectEnabled = skillcheckNotPerfectEnabled,
         targetFOV               = targetFOV,
@@ -500,6 +557,8 @@ local function _doUnload()
     end
     if clearPistolLaser then pcall(clearPistolLaser) end
     _G.HANGMA_TOF_CLEAR_LASER = nil
+    worldNoFog, worldNoShadow, worldLowGFXEnabled = false, false, false
+    if restoreWorldLowGFX then pcall(restoreWorldLowGFX) end
     applyFullBright(false)
     pcall(function()
         if Camera and not aimZoomActive then Camera.FieldOfView = defaultFOV end
@@ -935,17 +994,147 @@ local crosshairOption = viewGroup:AddToggle("HangmaCrosshair", {
 })
 local updateCrosshairUI = function(v) crosshairOption:SetValue(v) end
 
-local lightGroup = espTab:AddRightGroupbox("PENCAHAYAAN", "star")
-local fullBrightOption = lightGroup:AddToggle("HangmaFullBright", {
+-- ========================
+-- WORLD EFFECTS — ported from the source World Effects section
+-- ========================
+local function saveWorldLowGFXValue(object, property, value)
+    local properties = worldLowGFXSeen[object]
+    if not properties then
+        properties = {}
+        worldLowGFXSeen[object] = properties
+    end
+    if properties[property] then return end
+    properties[property] = true
+    table.insert(worldLowGFXSaved, {object = object, property = property, value = value})
+end
+
+local function processWorldLowGFX(object)
+    if not worldLowGFXEnabled or not object or not object.Parent then return end
+    pcall(function()
+        if object:IsA("BasePart") and object.Material ~= Enum.Material.SmoothPlastic then
+            saveWorldLowGFXValue(object, "Material", object.Material)
+            object.Material = Enum.Material.SmoothPlastic
+        end
+        if (object:IsA("ParticleEmitter") or object:IsA("Smoke") or object:IsA("Sparkles") or object:IsA("Fire")) and object.Enabled then
+            saveWorldLowGFXValue(object, "Enabled", object.Enabled)
+            object.Enabled = false
+        elseif object:IsA("Explosion") then
+            local visible = object.Visible
+            if visible then
+                saveWorldLowGFXValue(object, "Visible", visible)
+                object.Visible = false
+            end
+        end
+        if (object:IsA("BloomEffect") or object:IsA("BlurEffect") or object:IsA("DepthOfFieldEffect") or object:IsA("SunRaysEffect") or object:IsA("ColorCorrectionEffect")) and object.Enabled then
+            saveWorldLowGFXValue(object, "Enabled", object.Enabled)
+            object.Enabled = false
+        end
+        if (object:IsA("Decal") or object:IsA("Texture")) and object.Texture ~= "" then
+            saveWorldLowGFXValue(object, "Texture", object.Texture)
+            object.Texture = ""
+        end
+    end)
+end
+
+local function applyWorldLowGFX()
+    if not worldLowGFXEnabled then return end
+    task.spawn(function()
+        local roots = {workspace, Lighting}
+        for _, root in ipairs(roots) do
+            local descendants = root:GetDescendants()
+            for index, object in ipairs(descendants) do
+                if not worldLowGFXEnabled or not ScriptRunning then return end
+                processWorldLowGFX(object)
+                if index % 250 == 0 then task.wait() end
+            end
+        end
+    end)
+end
+
+restoreWorldLowGFX = function()
+    for index = #worldLowGFXSaved, 1, -1 do
+        local saved = worldLowGFXSaved[index]
+        local object = saved.object
+        if object and object.Parent then
+            pcall(function() object[saved.property] = saved.value end)
+        end
+    end
+    table.clear(worldLowGFXSaved)
+    table.clear(worldLowGFXSeen)
+end
+
+local function setWorldLowGFX(enabled)
+    worldLowGFXEnabled = enabled == true
+    if worldLowGFXEnabled then
+        applyWorldLowGFX()
+    else
+        restoreWorldLowGFX()
+    end
+end
+
+_trackConn(workspace.DescendantAdded:Connect(function(object)
+    if worldLowGFXEnabled then task.defer(processWorldLowGFX, object) end
+end))
+_trackConn(Lighting.DescendantAdded:Connect(function(object)
+    if worldLowGFXEnabled then task.defer(processWorldLowGFX, object) end
+end))
+_trackConn(Lighting.ChildAdded:Connect(function(object)
+    if object:IsA("Atmosphere") then
+        captureWorldAtmosphere(object)
+        if worldNoFog then task.defer(function() applyFullBright(fullBrightEnabled) end) end
+    end
+end))
+
+local worldTab = window:AddTab("WORLD", "star", "Efek visual dunia")
+local worldGroup = worldTab:AddLeftGroupbox("WORLD EFFECTS", "star")
+local fullBrightOption = worldGroup:AddToggle("HangmaFullBright", {
     Text = "Full Bright",
     Default = fullBrightEnabled,
-    Callback = function(v)
-        fullBrightEnabled = v
-        applyFullBright(v)
+    Callback = function(value)
+        fullBrightEnabled = value == true
+        applyFullBright(fullBrightEnabled)
         saveAll()
     end,
 })
-local updateFullBrightUI = function(v) fullBrightOption:SetValue(v) end
+local updateFullBrightUI = function(value) fullBrightOption:SetValue(value) end
+
+local worldTimeOption = worldGroup:AddSlider("HangmaWorldTimeOfDay", {
+    Text = "Time Of Day", Min = 0, Max = 24, Default = worldTimeOfDay, Rounding = 0,
+    Callback = function(value)
+        worldTimeOfDay = tonumber(value) or 14
+        if fullBrightEnabled then applyFullBright(true) end
+        saveAll()
+    end,
+})
+
+local noFogOption = worldGroup:AddToggle("HangmaWorldNoFog", {
+    Text = "No Fog", Default = worldNoFog,
+    Callback = function(value)
+        worldNoFog = value == true
+        applyFullBright(fullBrightEnabled)
+        saveAll()
+    end,
+})
+local noShadowOption = worldGroup:AddToggle("HangmaWorldNoShadow", {
+    Text = "No Shadow", Default = worldNoShadow,
+    Callback = function(value)
+        worldNoShadow = value == true
+        applyFullBright(fullBrightEnabled)
+        saveAll()
+    end,
+})
+local lowGFXOption = worldGroup:AddToggle("HangmaWorldLowGFX", {
+    Text = "Remove Texture (Low GFX)", Default = worldLowGFXEnabled,
+    Callback = function(value)
+        setWorldLowGFX(value)
+        saveAll()
+    end,
+})
+
+if fullBrightEnabled or worldNoFog or worldNoShadow then
+    applyFullBright(fullBrightEnabled)
+end
+if worldLowGFXEnabled then applyWorldLowGFX() end
 
 local othersTab = window:AddTab("LAINNYA", "gear", "Pengaturan dan kontrol skrip")
 local controlGroup = othersTab:AddLeftGroupbox("KONTROL MENU", "gear")
@@ -1389,6 +1578,8 @@ local function doReset()
         pcall(function() Camera.FieldOfView = defaultFOV end)
     end
     crosshairEnabled = false; fovEnabled = false; fullBrightEnabled = false
+    worldNoFog = false; worldNoShadow = false; worldTimeOfDay = 14
+    if worldLowGFXEnabled then setWorldLowGFX(false) end
     skillcheckEnabled = false; skillcheckNotPerfectEnabled = false
     targetFOV = 100
     pistolSilentAim = false; pistolPredict = false; pistolBlockKnocked = false
@@ -1409,6 +1600,10 @@ local function doReset()
     updateESPPlayerUI(false); updateArrowVeilUI(false); updateESPPalletUI(false); updateESPWindowUI(false)
     updateESPHookUI(false); updateESPGenUI(false); updateESPGateUI(false)
     updateFOVUI(false); updateCrosshairUI(false); updateFullBrightUI(false)
+    if worldTimeOption then worldTimeOption:SetValue(14) end
+    if noFogOption then noFogOption:SetValue(false) end
+    if noShadowOption then noShadowOption:SetValue(false) end
+    if lowGFXOption then lowGFXOption:SetValue(false) end
     updateSkillcheckUI(false); updateSkillcheckNotPerfectUI(false)
     if pistolSilentOption then pistolSilentOption:SetValue(false) end
     if pistolPredictOption then pistolPredictOption:SetValue(false) end
@@ -1836,9 +2031,9 @@ _MainHBConnection = RunService.Heartbeat:Connect(function()
         RefreshObjectESP()
     end
     -- Re-apply after map scripts or teleports replace the lighting values.
-    if fullBrightEnabled and now - LastFullBrightApply >= 0.5 then
+    if (fullBrightEnabled or worldNoFog or worldNoShadow) and now - LastFullBrightApply >= 0.5 then
         LastFullBrightApply = now
-        applyFullBright(true)
+        applyFullBright(fullBrightEnabled)
     end
 
     local myChar  = LocalPlayer.Character
