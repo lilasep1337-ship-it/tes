@@ -3,18 +3,15 @@
     Mobile + Delta Compatible
     FIX: Circle drag vs tap separation
     NEW: Auto Save/Load Config + ESP per kategori + ESP Trap (auto with Player)
+    PATCH: Silent Aim ToF tidak lagi auto-fire — hanya tembak saat user tap/klik fire
 ]]
 
--- double-init guard
 if _G.HANGMA_LOADED then
     warn("[HANGMA] Already loaded. Unload first.")
     return
 end
 _G.HANGMA_LOADED = true
 
--- ========================
--- SERVICES
--- ========================
 local UserInputService    = game:GetService("UserInputService")
 local RunService          = game:GetService("RunService")
 local Players             = game:GetService("Players")
@@ -29,14 +26,8 @@ local Lighting            = game:GetService("Lighting")
 local LocalPlayer = Players.LocalPlayer
 local Camera      = workspace.CurrentCamera
 
--- ========================
--- PLATFORM DETECT
--- ========================
 local isMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 
--- ========================
--- SAVE/LOAD CONFIG
--- ========================
 local CONFIG_KEY = "HANGMA_V10_CONFIG"
 
 local defaultConfig = {
@@ -87,9 +78,6 @@ end
 
 local cfg = loadConfig()
 
--- ========================
--- STATE
--- ========================
 local espPlayer               = cfg.espPlayer
 local arrowVeilEnabled        = cfg.arrowVeilEnabled == true
 local espPallet               = cfg.espPallet
@@ -120,8 +108,6 @@ local pistolSilentOption, pistolPredictOption, pistolKnockedOption = nil, nil, n
 local pistolBlockBulletOption, pistolLockOption, pistolWallcheckOption = nil, nil, nil
 local pistolLaserOption, pistolFlashOption, pistolOffsetOption = nil, nil, nil
 
--- Snapshot only the Lighting properties this feature changes. This lets the
--- toggle and unload path restore the values that were present when the script started.
 local fullBrightValues = {
     Brightness = 3,
     ClockTime = 14,
@@ -142,7 +128,6 @@ end
 local function applyFullBright(enabled)
     for property, brightValue in pairs(fullBrightValues) do
         local value = enabled and brightValue or originalLighting[property]
-        -- Lua's `and/or` idiom cannot represent false, so preserve GlobalShadows=false explicitly.
         if enabled and property == "GlobalShadows" then value = false end
         if value ~= nil then
             pcall(function() Lighting[property] = value end)
@@ -194,9 +179,6 @@ local HeartbeatConnection  = nil
 local VisibilityConnection = nil
 local PlayerGui            = LocalPlayer:WaitForChild("PlayerGui")
 
--- ========================
--- UNLOAD GUARD
--- ========================
 local ScriptRunning        = true
 local _RenderConnection    = nil
 local _MainHBConnection    = nil
@@ -448,7 +430,6 @@ local function getSpearHandleDirection(handle, character, root)
         local positiveDistance = (positiveEnd - hand.Position).Magnitude
         local negativeDistance = (negativeEnd - hand.Position).Magnitude
         if math.abs(positiveDistance - negativeDistance) > 0.1 then
-            -- On this rig, the visible spearhead is on the endpoint nearer the gripping hand.
             local tipEnd = positiveDistance < negativeDistance and positiveEnd or negativeEnd
             local direction = tipEnd - handle.Position
             if direction.Magnitude > 0.01 then return direction.Unit end
@@ -458,7 +439,6 @@ local function getSpearHandleDirection(handle, character, root)
 end
 
 local function getSpearDirection(character, root)
-    -- The beam starts at SpearHandle; its aim follows the killer's head in 3D.
     local head = character:FindFirstChild("Head")
     if head and head:IsA("BasePart") then
         local direction = head.CFrame.LookVector
@@ -472,13 +452,11 @@ local function getSpearDirection(character, root)
     return root.CFrame.LookVector.Unit
 end
 
-
 local function _trackConn(c)
     if c then table.insert(_AllConnections, c) end
     return c
 end
 
--- ESP state
 local IndicatorGui      = nil
 local ScreenGui, UI      = nil, nil
 local ActiveGenerators  = {}
@@ -486,7 +464,6 @@ local LastUpdateTick    = 0
 local LastESPRefresh    = 0
 local LastFullBrightApply = 0
 
--- Trap and SCP ESP state
 local trapHighlights    = {}
 local scpHighlights     = {}
 
@@ -528,9 +505,6 @@ local function _doUnload()
     print("[HANGMA] Unloaded.")
 end
 
--- ========================
--- UTILS
--- ========================
 local function isKillerTeam(player)
     local t = player.Team and player.Team.Name:lower() or ""
     return t:find("killer") ~= nil
@@ -599,7 +573,6 @@ local function updateAnimationArrowESP()
     end
 end
 
-
 local function isOverFrame(frame)
     if not frame.Visible then return false end
     local mouse = UserInputService:GetMouseLocation()
@@ -632,7 +605,7 @@ local ESPColors = {
     Pallet    = Color3.fromRGB(74,  255, 181),
     Window    = Color3.fromRGB(74,  255, 181),
     Hook      = Color3.fromRGB(132, 255, 169),
-    Trap      = Color3.fromRGB(255, 160, 40),   -- orange, sama dengan vdpc
+    Trap      = Color3.fromRGB(255, 160, 40),
 }
 
 local MaskNames = {
@@ -651,9 +624,6 @@ local MaskColors = {
     ["Alex"]    = Color3.fromRGB(255, 255, 255),
 }
 
--- ========================
--- TRAP DETECTION (dari vdpc)
--- ========================
 local TRAP_NAMES = {
     "Bear_Trap", "BearTrap", "Beartrap",
     "Trap", "trap",
@@ -748,7 +718,6 @@ local function setSCPEnabled(state)
     end
 end
 
--- Auto-detect trap and SCP models that appear after initial scan.
 workspace.DescendantAdded:Connect(function(obj)
     if espPlayer and isTrapObject(obj) then
         task.wait(0.1)
@@ -766,9 +735,6 @@ workspace.DescendantRemoving:Connect(function(obj)
     if scpHighlights[obj] then scpHighlights[obj] = nil end
 end)
 
--- ========================
--- UI LIBRARY + FEATURE CONTROLS
--- ========================
 local UI_SOURCE_URL = "https://raw.githubusercontent.com/xDTaraZz/Roblox-Scripts/refs/heads/main/ui.lua"
 local uiOk, uiResult = pcall(function()
     return loadstring(game:HttpGet(UI_SOURCE_URL))()
@@ -791,15 +757,10 @@ local window = UI:CreateWindow({
     ConfigFolder = "HANGMA_UI",
 })
 
--- The library's minimize control normally collapses to a thin top bar.
--- Override that action to hide the entire window instead; the float button
--- or Right Control can reopen it.
 window.SetMinimized = function(self, minimized)
     self:SetVisible(not minimized)
 end
 
--- A separate, non-interactive overlay is kept for the crosshair and hidden
--- briefly while synthetic touch input is sent to the game's action button.
 if CoreGui:FindFirstChild("CUKY_PUQY_GUI") then
     CoreGui:FindFirstChild("CUKY_PUQY_GUI"):Destroy()
 end
@@ -956,7 +917,7 @@ controlGroup:AddParagraph({
 local cfgStatusLbl = controlGroup:AddLabel("CONFIG TERSIMPAN OTOMATIS")
 
 -- ========================
--- SILENT AIM (PISTOL) — additive module ported from Aeris Hub
+-- SILENT AIM (PISTOL)
 -- ========================
 local pistolVelocityCache = {}
 
@@ -1207,8 +1168,14 @@ local function ensurePistolBulletBlockHook()
     return true
 end
 
+-- ========================
+-- PATCH: doSilentPistolShot
+-- Tidak lagi otomatis — hanya redirect arah tembakan saat user SENDIRI fire.
+-- pistolAimHeld dipakai untuk laser/lock tracking saja.
+-- Tembakan hanya keluar saat doSilentPistolShot() dipanggil oleh input eksplisit.
+-- ========================
 local function doSilentPistolShot()
-    if not ScriptRunning or not pistolSilentAim or not pistolAimHeld then return end
+    if not ScriptRunning or not pistolSilentAim then return end
     local character = LocalPlayer.Character
     if pistolBlockKnocked and character then
         local knocked = GetGameValue(character, "Knocked") == true or GetGameValue(character, "IsHooked") == true
@@ -1221,33 +1188,15 @@ local function doSilentPistolShot()
     local direction = aimPosition - origin
     if direction.Magnitude < 0.001 then return end
     if pistolBlockHookState then pistolBlockHookState.internalFire = true end
-    -- Tembakan otomatis oleh Silent Aim dinonaktifkan; tembak lewat kontrol game.
+    pcall(function() remote:FireServer(gun, direction.Unit) end)
     if pistolBlockHookState then pistolBlockHookState.internalFire = false end
 end
 
 local function setPistolAimHold(held)
     pistolAimHeld = held
+    -- pistolFlashHeld hanya aktif saat flashlight silent aim, bukan saat tembak
     pistolFlashHeld = held and pistolFlashSilent
     if not held then setPistolLaserVisible(false) end
-end
-
-local function bindPistolMobileGui(mobileGui)
-    if not ScriptRunning or not mobileGui or mobileGui:GetAttribute("HangmaToFBound") then return end
-    mobileGui:SetAttribute("HangmaToFBound", true)
-    local controls = mobileGui:FindFirstChild("Controls") or mobileGui:WaitForChild("Controls", 5)
-    local fireGui = controls and (controls:FindFirstChild("Gui-mob") or controls:WaitForChild("Gui-mob", 5))
-    if not fireGui or not ScriptRunning then return end
-    _trackConn(fireGui.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-            setPistolAimHold(true)
-        end
-    end))
-    _trackConn(fireGui.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-            doSilentPistolShot()
-            setPistolAimHold(false)
-        end
-    end))
 end
 
 local function updatePistolAim()
@@ -1282,6 +1231,33 @@ end
 
 local function savePistolConfig()
     saveAll()
+end
+
+-- ========================
+-- MOBILE: bindPistolMobileGui
+-- PATCH: fire button InputEnded — doSilentPistolShot() dipanggil tepat saat
+-- user MELEPAS tombol tembak (sama seperti behaviour tembak normal game).
+-- Tidak ada auto-fire di luar interaksi user.
+-- ========================
+local function bindPistolMobileGui(mobileGui)
+    if not ScriptRunning or not mobileGui or mobileGui:GetAttribute("HangmaToFBound") then return end
+    mobileGui:SetAttribute("HangmaToFBound", true)
+    local controls = mobileGui:FindFirstChild("Controls") or mobileGui:WaitForChild("Controls", 5)
+    local fireGui = controls and (controls:FindFirstChild("Gui-mob") or controls:WaitForChild("Gui-mob", 5))
+    if not fireGui or not ScriptRunning then return end
+    _trackConn(fireGui.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            -- Mulai tracking laser/lock tapi JANGAN tembak di sini
+            setPistolAimHold(true)
+        end
+    end))
+    _trackConn(fireGui.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            -- Tembak hanya saat user melepas tombol fire (manual confirm)
+            doSilentPistolShot()
+            setPistolAimHold(false)
+        end
+    end))
 end
 
 local pistolAimTab, pistolAimGroup
@@ -1348,17 +1324,30 @@ local pistolUIOk, pistolUIError = pcall(function()
             savePistolConfig()
         end,
     })
+
+    -- ========================
+    -- PATCH: Desktop input
+    -- MB2 held  → tracking laser/lock (setPistolAimHold true)
+    -- MB1 press → doSilentPistolShot() — user yang eksplisit pencet fire
+    -- MB2 ended → stop tracking
+    -- DIHAPUS: MB1 di InputBegan yang sebelumnya auto-fire tiap klik apapun
+    -- ========================
     _trackConn(UserInputService.InputBegan:Connect(function(input, gameProcessed)
         if gameProcessed then return end
         if input.UserInputType == Enum.UserInputType.MouseButton2 then
+            -- Tahan MB2: aktifkan tracking aim (laser + lock)
             setPistolAimHold(true)
         elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
+            -- MB1 press: ini tembakan eksplisit dari user, redirect ke target
             doSilentPistolShot()
         end
     end))
     _trackConn(UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton2 then setPistolAimHold(false) end
+        if input.UserInputType == Enum.UserInputType.MouseButton2 then
+            setPistolAimHold(false)
+        end
     end))
+
     _trackConn(RunService.Heartbeat:Connect(updatePistolAim))
     _trackConn(LocalPlayer.CharacterAdded:Connect(function()
         pistolVelocityCache = {}
@@ -1469,9 +1458,6 @@ local function SetupIndicatorGui()
     IndicatorGui.DisplayOrder = 998; IndicatorGui.Parent = PlayerGui
 end
 
--- ========================
--- ESP — object highlight helper
--- ========================
 local function ApplyObjH(object, color, enabled)
     if not enabled then
         local h = object:FindFirstChild("H")
@@ -1486,9 +1472,6 @@ local function ApplyObjH(object, color, enabled)
     h.Enabled = true; h.Parent = object
 end
 
--- ========================
--- ESP — generator progress billboard
--- ========================
 local function CreateBillboardTag(text, color, size, textSize)
     local bb = Instance.new("BillboardGui")
     bb.Name = "BitchHook"; bb.AlwaysOnTop = true
@@ -1535,14 +1518,10 @@ local function updateGeneratorProgress(generator)
     return false
 end
 
--- ========================
--- ESP — full object refresh (termasuk trap)
--- ========================
 local function RefreshObjectESP()
     ActiveGenerators = {}
     for _, obj in ipairs(workspace:GetDescendants()) do
         if obj.Name == "Window" then ApplyObjH(obj, ESPColors.Window, espWindow) end
-        -- scan trap sekalian di sini
         if isTrapObject(obj) then applyTrapHighlight(obj) end
     end
     scanSCPs()
@@ -1566,13 +1545,9 @@ local function RefreshObjectESP()
             ApplyObjH(obj, ESPColors.Gate, espGate)
         end
     end
-    -- sync enabled state trap dengan espPlayer
     setAllTrapEnabled(espPlayer)
 end
 
--- ========================
--- ESP — player highlight + indicators
--- ========================
 local function updatePlayerESP(player)
     if not player.Character then
         if IndicatorGui then
@@ -1620,7 +1595,6 @@ local function updatePlayerESP(player)
         if h then h.Enabled = false end
     end
 
-    -- mask display (killer)
     if espPlayer and isKillerPlayer and string.match(tostring(selectedKillerAttr or ""):lower(), "masked") and rawMask then
         local searchMask = tostring(rawMask):lower()
         local hasMask = false
@@ -1707,7 +1681,6 @@ local function updatePlayerESP(player)
     end
 end
 
--- map auto-refresh
 workspace.ChildAdded:Connect(function(c)
     if c.Name == "Map" then task.wait(1); RefreshObjectESP() end
 end)
@@ -1746,8 +1719,6 @@ local function TriggerMobileButton()
         local p, s, i = b.AbsolutePosition, b.AbsoluteSize, GuiService:GetGuiInset()
         local cx = p.X + (s.X/2) + i.X
         local cy = p.Y + (s.Y/2) + i.Y
-        -- The overlay can sit above the game's mobile button. Temporarily disable
-        -- only this script's ScreenGui while sending the synthetic tap.
         local wasEnabled = ScreenGui and ScreenGui.Enabled
         if wasEnabled then ScreenGui.Enabled = false end
         pcall(function()
@@ -1798,7 +1769,6 @@ end
 _RenderConnection = RunService.RenderStepped:Connect(function()
     if not ScriptRunning then return end
 
-    -- Respect temporary camera zooms started by the game (for example, aim).
     local currentFOV = Camera and Camera.FieldOfView
     if currentFOV then
         local normalFOV = fovEnabled and math.min(defaultFOV, targetFOV) or defaultFOV
@@ -1818,7 +1788,6 @@ _RenderConnection = RunService.RenderStepped:Connect(function()
                 Camera.FieldOfView = targetFOV
             end
         else
-            -- Track the game's normal FOV while the custom changer is off.
             defaultFOV = currentFOV
         end
     end
@@ -1835,7 +1804,6 @@ _MainHBConnection = RunService.Heartbeat:Connect(function()
         LastESPRefresh = now
         RefreshObjectESP()
     end
-    -- Re-apply after map scripts or teleports replace the lighting values.
     if fullBrightEnabled and now - LastFullBrightApply >= 0.5 then
         LastFullBrightApply = now
         applyFullBright(true)
@@ -1897,7 +1865,6 @@ UserInputService.InputBegan:Connect(function(input, processed)
         isRightMouseDown = true
     end
     if processed then return end
-    -- Cuqy Hub UI handles the Right Control menu key itself.
 end)
 
 UserInputService.InputEnded:Connect(function(input)
@@ -1913,7 +1880,5 @@ end)
 -- ========================
 SetupIndicatorGui()
 RefreshObjectESP()
--- scan trap and SCP at startup when Player ESP was enabled in saved config
 if espPlayer then scanTraps(); scanSCPs(); setSCPEnabled(true) end
 InitializeAutobuy()
--- The UI library selects the first tab automatically.
