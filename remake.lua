@@ -10,8 +10,10 @@ local LINKS = {
     -- aset yang belum ada di folder executor diunduh dari sini (nama file = ICON_FILE / SHEET_FILE / SOCIAL_FILE di atas)
     AssetBase = "https://raw.githubusercontent.com/lilasep1337-ship-it/tes/main/assets/",
 }
-if getgenv().CUQYHub then pcall(getgenv().CUQYHub.Unload) end
-if getgenv().VDHub then pcall(getgenv().VDHub.Unload) end
+-- Executor-safe global environment. Sebagian executor tidak menyediakan getgenv.
+local GENV = (type(getgenv) == "function" and getgenv()) or _G
+if type(GENV.CUQYHub) == "table" and type(GENV.CUQYHub.Unload) == "function" then pcall(GENV.CUQYHub.Unload) end
+if type(GENV.VDHub) == "table" and type(GENV.VDHub.Unload) == "function" then pcall(GENV.VDHub.Unload) end
 local Players = game:GetService("Players")
 local RS = (function()
     local real = game:GetService("RunService")
@@ -1282,7 +1284,7 @@ local AutoSkillConnection = track(RunService2.RenderStepped:Connect(function()
     if AutoSkill.Active then
         local mode = AutoSkill.Mode
         local CUQYPUQYState
-        pcall(function() CUQYPUQYState = getgenv().CUQYPUQYState end)
+        pcall(function() CUQYPUQYState = GENV.CUQYPUQYState end)
         if AutoSkill.KingScourge
             and type(CUQYPUQYState) == "table"
             and type(CUQYPUQYState.KillerHasPerk) == "function"
@@ -2613,7 +2615,7 @@ local function rebuildChips(list)
         track(b.MouseButton1Click:Connect(function()
             selectedUid = plr.UserId
             chipSig = ""
-            pcall(function() getgenv().CUQYHub.Refresh() end)
+            pcall(function() GENV.CUQYHub.Refresh() end)
         end))
     end
 end
@@ -5163,9 +5165,10 @@ do local function parryInit()
         end
     end))
 end parryInit() end
-do
+-- Pisahkan scope Silent Aim dari scope utama. Executor tertentu memiliki batas 200 register lokal.
+local function initSilentAim()
     -- Silent aim Twist of Fate: ganti aimDirection milik game (modul), tanpa hook remote
-    S.sa = {on = false, radius = 150, maxDist = 150, maxAngle = 180, flat = false, predict = false, circle = true, calls = 0, angleMode = true, fovAngle = 120, part = "Auto", tracer = true, thick = 2, speed = 800, drop = 0, aimMode = "Pas aiming", lastCall = 0}
+    S.sa = {on = false, radius = 150, maxDist = 150, maxAngle = 180, flat = false, predict = true, circle = true, calls = 0, angleMode = true, fovAngle = 120, part = "Auto", tracer = true, thick = 2, speed = 800, drop = 0, aimMode = "Pas aiming", lastCall = 0}
     local cSA = tSurv:Group("Silent aim (Twist of Fate)", 1)
     local saLbl = cSA:Label("Status: OFF")
     addPCKeybind(cSA, "SilentAim")
@@ -5299,31 +5302,68 @@ do
         return dir, math.max(0.04, D / (speed * math.cos(th))), disc >= 0
     end
     S.ballistic = ballistic
+    -- Motion tracker: simpan velocity tersaring dan akselerasi perubahan arah setiap frame.
+    -- Ini membuat prediksi tetap mengikuti killer yang zigzag, bukan hanya membaca velocity saat menembak.
+    local saMotion = setmetatable({}, {__mode = "k"})
+    local function sampleSAMotion()
+        local now = os.clock()
+        for _, k in ipairs(getKillers()) do
+            local char, hrp = k.char, k.hrp
+            if char and hrp and hrp.Parent then
+                local raw = hrp.AssemblyLinearVelocity or Vector3.zero
+                local old = saMotion[char]
+                if old then
+                    local dt = math.clamp(now - old.t, 0.008, 0.12)
+                    local filtered = old.v:Lerp(raw, math.clamp(dt * 14, 0, 1))
+                    local rawAcc = (filtered - old.v) / dt
+                    local accel = old.a:Lerp(rawAcc, math.clamp(dt * 10, 0, 1))
+                    saMotion[char] = {p = hrp.Position, v = filtered, a = accel, t = now}
+                else
+                    saMotion[char] = {p = hrp.Position, v = raw, a = Vector3.zero, t = now}
+                end
+            end
+        end
+    end
+    track(RS.Heartbeat:Connect(function()
+        if running and S.sa.on then pcall(sampleSAMotion) end
+    end))
+
     local function leadPoint(part, origin)
         local hrp = part.Parent and part.Parent:FindFirstChild("HumanoidRootPart")
-        local v = hrp and hrp.AssemblyLinearVelocity or Vector3.zero
         local pos = part.Position
-        if v.Magnitude < 1 then return pos end
-        local t = (pos - origin).Magnitude / S.sa.speed
-        local p = pos
-        for _ = 1, 3 do
-            p = pos + v * t
-            t = (p - origin).Magnitude / S.sa.speed
+        if not hrp then return pos end
+        local rec = saMotion[part.Parent]
+        local v = (rec and rec.v) or hrp.AssemblyLinearVelocity or Vector3.zero
+        local a = (rec and rec.a) or Vector3.zero
+        -- GetNetworkPing umumnya RTT; hanya sebagian kecil yang dipakai agar tidak over-lead.
+        local ping = 0
+        pcall(function() ping = math.clamp(tonumber(lp:GetNetworkPing()) or 0, 0, 0.35) * 0.25 end)
+        local speed = math.max(1, tonumber(S.sa.speed) or 800)
+        local t = math.clamp((pos - origin).Magnitude / speed + ping, 0.025, 0.35)
+        local predicted = pos
+        for _ = 1, 4 do
+            local accelTerm = a * (0.5 * t * t)
+            if accelTerm.Magnitude > 10 then accelTerm = accelTerm.Unit * 10 end
+            predicted = pos + v * t + accelTerm
+            t = math.clamp((predicted - origin).Magnitude / speed + ping, 0.025, 0.35)
         end
-        return p
+        return predicted
     end
     -- true kalau part masuk area bidik; angka kedua = jarak ke tengah (px atau derajat), dipakai buat milih yang paling dekat
-    local function inAim(cam, part, c)
+    local function inAimPoint(cam, point, c)
         if S.sa.angleMode then
-            local dir = part.Position - cam.CFrame.Position
+            local dir = point - cam.CFrame.Position
             if dir.Magnitude < 0.1 then return true, 0 end
             local a = math.deg(math.acos(math.clamp(dot3(cam.CFrame.LookVector, dir.Unit), -1, 1)))
             return a <= S.sa.fovAngle / 2, a
         end
-        local v, on = cam:WorldToViewportPoint(part.Position)
+        local v, on = cam:WorldToViewportPoint(point)
         if not (on and v.Z > 0) then return false end
         local d = (Vector2.new(v.X, v.Y) - c).Magnitude
         return d <= S.sa.radius, d
+    end
+    local function inAim(cam, part, c)
+        return inAimPoint(cam, part.Position, c)
     end
     -- killer asli: Team "Killer" / atribut IsKiller, Role (sama kayak yang dipakai game).
     -- getKillers() itu nebak longgar dari nama atribut apa aja, makanya survivor kadang ikut kebaca killer.
@@ -5358,19 +5398,22 @@ do
         if not (cam and myHrp) then return nil, "kamera/karakter ga ada" end
         origin = origin or myHrp.Position
         local c = cam.ViewportSize / 2
-        local best, bestD, bestKey, any = nil, nil, nil, false
+        local best, bestD, bestKey, bestProbe, any = nil, nil, nil, nil, false
         for _, k in ipairs(strictKillers()) do
             if k.char ~= myCh then
                 any = true
                 local part, key = aimPart(k.char, k.hrp, origin)
-                if (part.Position - myHrp.Position).Magnitude <= S.sa.maxDist then
-                    local ok, d = inAim(cam, part, c)
-                    if ok and (not bestD or d < bestD) then best, bestD, bestKey = part, d, key end
+                local probe = (S.sa.predict and leadPoint(part, origin)) or part.Position
+                if (probe - myHrp.Position).Magnitude <= S.sa.maxDist then
+                    local ok, d = inAimPoint(cam, probe, c)
+                    if ok and (not bestD or d < bestD) then
+                        best, bestD, bestKey, bestProbe = part, d, key, probe
+                    end
                 end
             end
         end
         if not best then return nil, any and "killer di luar area bidik/jarak" or "killer ga kedeteksi" end
-        return best, {key = bestKey, clear = rayClear(origin, best.Position)}
+        return best, {key = bestKey, clear = rayClear(origin, bestProbe or best.Position), targetPos = bestProbe or best.Position}
     end
     local function computeDir()
         local origin = muzzlePos()
@@ -5396,7 +5439,7 @@ do
             end
             d = dir
         else
-            local tp = S.sa.predict and leadPoint(part, origin) or part.Position
+            local tp = info.targetPos or part.Position
             d = tp - origin
             if S.sa.flat then d = Vector3.new(d.X, 0, d.Z) end
         end
@@ -5491,7 +5534,7 @@ do
     tracer.Visible = false
     tracer.Parent = saGui
     local COL_OK, COL_BLOCK = Color3.fromRGB(0, 255, 80), Color3.fromRGB(255, 50, 50)
-    local trPart, trClear, trSrc, trT = nil, false, nil, 0
+    local trPart, trPos, trClear, trSrc, trT = nil, nil, false, nil, 0
     track(RS.RenderStepped:Connect(function(dt)
         local cam = workspace.CurrentCamera
         if not (running and S.sa.on and S.sa.tracer and cam and S.awake("tof") and isAiming()) then
@@ -5507,14 +5550,14 @@ do
                 local h = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
                 origin = h and h.Position
             end
-            trPart = nil
+            trPart, trPos = nil, nil
             if origin then
                 local ok, part, info = pcall(pickTarget, origin)
-                if ok and part and info then trPart, trClear = part, info.clear end
+                if ok and part and info then trPart, trPos, trClear = part, info.targetPos or part.Position, info.clear end
             end
         end
         if not (trPart and trPart.Parent) then tracer.Visible = false return end
-        local ev = cam:WorldToViewportPoint(trPart.Position)
+        local ev = cam:WorldToViewportPoint(trPos or trPart.Position)
         if ev.Z <= 0 then tracer.Visible = false return end
         local a
         if trSrc and trSrc.Parent then
@@ -5597,6 +5640,7 @@ do
         end
     end
 end
+initSilentAim()
 xpcall(function()
     -- ===== Fast Vault (diadaptasi dari HANX) =====
     -- Hook SurvivorAnimationsController: _onVaultAnimation (Fast Vault) dan _validateFastVault (Perfect Vault).
@@ -8565,9 +8609,9 @@ function cleanup()
             if S.originalMouseIcon ~= nil then UIS.MouseIconEnabled = S.originalMouseIcon end
         end
     end)
-    getgenv().CUQYHub = nil
+    GENV.CUQYHub = nil
 end
-getgenv().CUQYHub = {Unload = cleanup, Refresh = refreshDash}
+GENV.CUQYHub = {Unload = cleanup, Refresh = refreshDash}
 end
 loadConfig()
 loading = false
