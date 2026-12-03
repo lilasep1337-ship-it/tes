@@ -151,7 +151,7 @@ local S = {
     hideSpec = true, palHideDown = true, genHideDone = true, genProgCol = true, genDoneCol = Color3.fromRGB(0, 255, 80), lobby = false,
     chaseCol = {Color3.fromRGB(0, 255, 80), Color3.fromRGB(255, 235, 0), Color3.fromRGB(255, 40, 40)},
     cone = {on = true, range = 35, angle = 60, color = Color3.fromRGB(255, 60, 60), transp = 0.75, line = true, lineLen = 15, lineColor = Color3.fromRGB(255, 255, 255), body = false, bodyColor = Color3.fromRGB(60, 255, 90)},
-    sc = {enabled = true, mode = "Perfect"},
+    sc = {enabled = false, mode = "Normal"},
     fov = {on = false, val = 70},
     fb = {on = false, bright = 2},
     al = {particles = false, post = false, shadows = false, quality = false, sky = false, tex = false, white = false, grass = false, trees = false, lights = false, perf = false},
@@ -160,7 +160,7 @@ local S = {
     keybindButtons = {}, keybindCapture = nil,
     _toggleRegistry = {}, killerDetector = {on = false},
 }
-local roleOf, isSpectator, found, classify, getKillers, survivorState, espFolder, pvis, ovis, selfBB, destroyPlayerVis, destroyObj, update, coneFolder, updateCone, scUnbind, scBind, fbSave, fbApply, fbRestore, shadowsSave, shadowsRestore
+local roleOf, isSpectator, found, classify, getKillers, survivorState, espFolder, pvis, ovis, selfBB, destroyPlayerVis, destroyObj, update, coneFolder, updateCone, scUnbind, fbSave, fbApply, fbRestore, shadowsSave, shadowsRestore
 do
 for _, c in ipairs(CATS) do
     S.cat[c.key] = {on = c.on, color = Color3.fromRGB(c.color[1], c.color[2], c.color[3])}
@@ -203,7 +203,7 @@ local function usableKillerType(value)
     value = value:match("^%s*(.-)%s*$")
     if value == "" then return nil end
     local lower = value:lower()
-    if lower == "killer" or lower == "slasher" then return nil end
+    if lower == "killer" then return nil end
     return value
 end
 local function killerTypeFromContainer(container)
@@ -325,8 +325,13 @@ local MATCH = {
     hook      = function(i) return i:IsA("Model") and i.Name:lower() == "hook" end,
     pallet    = function(i)
         if not i:IsA("Model") then return false end
-        local n = i.Name:lower()
-        return n ~= "pallets" and n:find("pallet") ~= nil and n:find("point") == nil and n:find("slide") == nil
+        local n = i.Name:lower():gsub("[^%w]", "")
+        local exact = {
+            pallet = true, palletmodel = true, palletdown = true, palletdropped = true,
+            droppedpallet = true, brokenpallet = true, palletbroken = true,
+            intactpallet = true, palletintact = true, woodenpallet = true,
+        }
+        return exact[n] == true or n:match("^pallet%d+$") ~= nil or n:match("^droppedpallet%d+$") ~= nil
     end,
     gate      = function(i)
         if not i:IsA("Model") then return false end
@@ -966,73 +971,235 @@ function updateCone()
     end
     coneFolder.Parent = workspace
 end
-local Check, Line, Goal, action
-local scBound, scBusy = {}, false
-local function press()
-    if getconnections then
-        local fired = false
-        for _, c in ipairs(getconnections(action.MouseButton1Down)) do
-            local f = c.Function
-            local ok, sc = pcall(function() return getfenv(f).script end)
-            if f and ok and sc and sc.Name:lower():find("skillcheck", 1, true) then
-                pcall(f); fired = true
+-- cuqy Ror Auto Skill Check implementation (source block, UI removed).
+local UIS2 = UIS
+local VIM2 = game:GetService("VirtualInputManager")
+local GS2 = game:GetService("GuiService")
+local PGui2 = pg
+local isMob2 = UIS2.TouchEnabled and not UIS2.KeyboardEnabled
+local RunService2 = game:GetService("RunService")
+local LP2 = lp
+local firesignal = firesignal
+
+local AutoSkill = {
+    Mode = "Normal", Active = false, HideUI = false, Speed = 1,
+    SpeedCharacter = nil, SpeedOriginal = nil,
+    LastGR = nil, HasClicked = false, LastLR = nil, LastTick = nil, WasActive = false,
+    PerfLastGR = nil, PerfHasClicked = false, PerfLastLR = nil, PerfLastTick = nil, PerfWasActive = false,
+}
+
+local function AS_PressSkill()
+    if isMob2 then
+        local btn = PGui2:FindFirstChild("check", true)
+        if btn and btn:IsA("GuiObject") and btn.Visible then
+            local pos, size = btn.AbsolutePosition, btn.AbsoluteSize
+            local ins = GS2:GetGuiInset()
+            local x = pos.X + size.X/2 + ins.X
+            local y = pos.Y + size.Y/2 + ins.Y
+            pcall(function()
+                VIM2:SendTouchEvent(8822, Enum.UserInputState.Begin.Value, x, y)
+                task.wait(0.01)
+                VIM2:SendTouchEvent(8822, Enum.UserInputState.End.Value, x, y)
+            end)
+            if firesignal and btn:IsA("GuiButton") then
+                pcall(function() firesignal(btn.MouseButton1Click) end)
             end
+            return true
         end
-        if fired then return end
     end
-    if firesignal then firesignal(action.MouseButton1Down) end
-end
-local function pickKind()
-    local m = S.sc.mode
-    if m ~= "Random" then return m == "Instant" and "Perfect" or m end -- jarum ga pernah lompat; Instant = generator muter, skill check tetap Perfect
-    return math.random() < 0.70 and "Perfect" or "Great"
-end
-local function arm()
-    if scBusy or not S.sc.enabled or not Check then return end
-    scBusy = true
-    local C, L, G = Check, Line, Goal
-    task.spawn(function()
-        task.wait()
-        local handled = G.Rotation
-        if C.Visible and S.sc.enabled then
-            local kind = pickKind()
-            local off = (kind == "Great") and (137 + math.random(-10, 10)) or (109 + math.random(-4, 4))
-            local target = handled + off
-            if kind ~= "Instant" then
-                while running and S.sc.enabled and C.Visible and G.Rotation == handled and L.Rotation < target - 10 do
-                    RS.Heartbeat:Wait()
-                end
-            end
-            if C.Visible and S.sc.enabled and G.Rotation == handled then
-                L.Rotation = target
-                pcall(press)
-            end
-        end
-        task.wait(0.12)
-        scBusy = false
-        if running and S.sc.enabled and C.Visible and G.Rotation ~= handled then arm() end
+    return pcall(function()
+        VIM2:SendKeyEvent(true, Enum.KeyCode.Space, false, game)
+        task.wait(0.01)
+        VIM2:SendKeyEvent(false, Enum.KeyCode.Space, false, game)
     end)
 end
+
+local function AS_GetSC()
+    for _, gn in ipairs({"SkillCheckPromptGui", "SkillCheckPromptGui-con"}) do
+        local root = PGui2:FindFirstChild(gn, true)
+        if root then
+            local c = root:FindFirstChild("Check", true)
+            if c and c.Visible then
+                local tp = c:FindFirstChild("TrapPerfect", true)
+                local tg = c:FindFirstChild("TrapGoal", true)
+                if (tp and tp.Visible) or (tg and tg.Visible) then return nil end
+                local l, g = c:FindFirstChild("Line", true), c:FindFirstChild("Goal", true)
+                if l and g then return l, g end
+            end
+        end
+    end
+end
+
+local function AS_Delta(a, b)
+    local d = b - a
+    if d > 180 then d = d - 360 end
+    if d < -180 then d = d + 360 end
+    return d
+end
+
+local function AS_Crossed(prev, now, sp, ep)
+    local function inside(r)
+        if sp > ep then return r >= sp or r <= ep end
+        return r >= sp and r <= ep
+    end
+    if inside(now) then return true end
+    if prev == nil then return false end
+    local d = AS_Delta(prev, now)
+    local steps = math.abs(math.floor(d))
+    if steps < 2 then return false end
+    local step = d / steps
+    for i = 1, steps do
+        if inside((prev + step*i) % 360) then return true end
+    end
+    return false
+end
+
+local function AS_Reset()
+    AutoSkill.LastGR, AutoSkill.LastLR, AutoSkill.LastTick = nil, nil, nil
+    AutoSkill.HasClicked, AutoSkill.WasActive = false, false
+    AutoSkill.PerfLastGR, AutoSkill.PerfLastLR, AutoSkill.PerfLastTick = nil, nil, nil
+    AutoSkill.PerfHasClicked, AutoSkill.PerfWasActive = false, false
+end
+
+local function AS_Normal()
+    local l,g = AS_GetSC()
+    if not (l and g) then AutoSkill.WasActive=false return end
+    local lr,gr,nw = l.Rotation%360,g.Rotation%360,os.clock()
+    if not AutoSkill.WasActive then
+        AutoSkill.WasActive=true; AutoSkill.HasClicked=false
+        AutoSkill.LastGR=gr; AutoSkill.LastLR=lr; AutoSkill.LastTick=nw
+        return
+    end
+    if AutoSkill.LastGR and math.abs(AS_Delta(AutoSkill.LastGR,gr)) > 5 then
+        AutoSkill.HasClicked=false; AutoSkill.LastLR=nil; AutoSkill.LastTick=nil
+    end
+    AutoSkill.LastGR=gr
+    if AutoSkill.HasClicked then AutoSkill.LastLR=lr; AutoSkill.LastTick=nw; return end
+    if AutoSkill.LastLR and AutoSkill.LastTick then
+        local dt=nw-AutoSkill.LastTick
+        if dt>0 then
+            local ls=AS_Delta(AutoSkill.LastLR,lr)/dt
+            local pr=(lr+ls*dt*0)%360
+            if AS_Crossed(AutoSkill.LastLR,pr,(gr+104)%360,(gr+109)%360) then
+                AutoSkill.HasClicked=true
+                task.spawn(function() task.wait(0.03); AS_PressSkill() end)
+            end
+        end
+    end
+    AutoSkill.LastLR,AutoSkill.LastTick=lr,nw
+end
+
+local function AS_Perfect()
+    local l,g=AS_GetSC()
+    if not (l and g) then AutoSkill.PerfWasActive=false return end
+    local lr,gr,nw=l.Rotation%360,g.Rotation%360,os.clock()
+    if not AutoSkill.PerfWasActive then
+        AutoSkill.PerfWasActive=true; AutoSkill.PerfHasClicked=false
+        AutoSkill.PerfLastGR=gr; AutoSkill.PerfLastLR=lr; AutoSkill.PerfLastTick=nw
+        return
+    end
+    if AutoSkill.PerfLastGR and math.abs(AS_Delta(AutoSkill.PerfLastGR,gr))>5 then
+        AutoSkill.PerfHasClicked=false; AutoSkill.PerfLastLR=nil; AutoSkill.PerfLastTick=nil
+    end
+    AutoSkill.PerfLastGR=gr
+    if AutoSkill.PerfHasClicked then AutoSkill.PerfLastLR=lr; AutoSkill.PerfLastTick=nw; return end
+    if AutoSkill.PerfLastLR and AutoSkill.PerfLastTick then
+        local dt=nw-AutoSkill.PerfLastTick
+        if dt>0 then
+            local ls=AS_Delta(AutoSkill.PerfLastLR,lr)/dt
+            local pr=(lr+ls*dt*0)%360
+            if AS_Crossed(AutoSkill.PerfLastLR,pr,(gr+104)%360,(gr+108)%360) then
+                AutoSkill.PerfHasClicked=true
+                AS_PressSkill()
+            end
+        end
+    end
+    AutoSkill.PerfLastLR,AutoSkill.PerfLastTick=lr,nw
+end
+
+
+local function AS_ApplySpeed(enabled)
+    local char = LP2.Character
+    if enabled and char then
+        if AutoSkill.SpeedCharacter ~= char then
+            -- Restore the previous character before caching a respawned character.
+            if AutoSkill.SpeedCharacter and AutoSkill.SpeedOriginal then
+                pcall(function()
+                    AutoSkill.SpeedCharacter:SetAttribute("skillcheckspeed", AutoSkill.SpeedOriginal.lower)
+                    AutoSkill.SpeedCharacter:SetAttribute("SkillCheckSpeed", AutoSkill.SpeedOriginal.upper)
+                end)
+            end
+            AutoSkill.SpeedCharacter = char
+            AutoSkill.SpeedOriginal = {
+                lower = char:GetAttribute("skillcheckspeed"),
+                upper = char:GetAttribute("SkillCheckSpeed"),
+            }
+        end
+        local speed = math.clamp(tonumber(AutoSkill.Speed) or 1, 0.1, 3)
+        if char:GetAttribute("skillcheckspeed") ~= speed then
+            pcall(function() char:SetAttribute("skillcheckspeed", speed) end)
+        end
+        if char:GetAttribute("SkillCheckSpeed") ~= speed then
+            pcall(function() char:SetAttribute("SkillCheckSpeed", speed) end)
+        end
+    elseif AutoSkill.SpeedCharacter then
+        local oldChar, oldValues = AutoSkill.SpeedCharacter, AutoSkill.SpeedOriginal
+        pcall(function()
+            oldChar:SetAttribute("skillcheckspeed", oldValues and oldValues.lower)
+            oldChar:SetAttribute("SkillCheckSpeed", oldValues and oldValues.upper)
+        end)
+        AutoSkill.SpeedCharacter, AutoSkill.SpeedOriginal = nil, nil
+    end
+end
+
+local function AS_HideUI()
+    local hidden = AutoSkill.HideUI
+    for _, gn in ipairs({"SkillCheckPromptGui","SkillCheckPromptGui-con"}) do
+        local root=PGui2:FindFirstChild(gn,true)
+        if root then
+            if root:IsA("ScreenGui") then
+                root.Enabled = not hidden
+            else
+                for _, o in ipairs(root:GetDescendants()) do
+                    if o:IsA("GuiObject") then o.Visible = not hidden end
+                end
+            end
+        end
+    end
+end
+AutoSkill.Reset = AS_Reset
+AutoSkill.ApplySpeed = AS_ApplySpeed
+AutoSkill.HideUIApply = AS_HideUI
+S.autoSkill = AutoSkill
+
+local AutoSkillConnection = track(RunService2.RenderStepped:Connect(function()
+    AS_ApplySpeed(AutoSkill.Active)
+    if AutoSkill.Active then
+        local mode = AutoSkill.Mode
+        local CUQYPUQYState
+        pcall(function() CUQYPUQYState = getgenv().CUQYPUQYState end)
+        if AutoSkill.KingScourge
+            and type(CUQYPUQYState) == "table"
+            and type(CUQYPUQYState.KillerHasPerk) == "function"
+            and CUQYPUQYState.KillerHasPerk("King's Scourge")
+            and type(CUQYPUQYState.NearestGenProgress) == "function"
+            and CUQYPUQYState.NearestGenProgress() >= 90 then
+            mode = "Normal"
+        end
+        if mode=="Perfect" then AS_Perfect()
+        else AS_Normal() end
+    else
+        AS_Reset()
+    end
+    AS_HideUI()
+end))
 function scUnbind()
-    for _, c in ipairs(scBound) do pcall(function() c:Disconnect() end) end
-    scBound = {}
+    pcall(function() if AutoSkillConnection then AutoSkillConnection:Disconnect() end end)
+    AS_ApplySpeed(false)
+    AutoSkill.HideUI = false
+    AS_HideUI()
 end
-function scBind()
-    local g = pg:FindFirstChild("SkillCheckPromptGui")
-    local c = g and g:FindFirstChild("Check")
-    local l = c and c:FindFirstChild("Line")
-    local gl = c and c:FindFirstChild("Goal")
-    local m = pg:FindFirstChild("Survivor-mob")
-    local ctl = m and m:FindFirstChild("Controls")
-    local a = ctl and ctl:FindFirstChild("action")
-    if not (c and l and gl and a) then return end
-    if c == Check and a == action then return end
-    scUnbind()
-    Check, Line, Goal, action = c, l, gl, a
-    scBusy = false
-    scBound[#scBound + 1] = Check:GetPropertyChangedSignal("Visible"):Connect(function() if Check.Visible then arm() end end)
-    scBound[#scBound + 1] = Goal:GetPropertyChangedSignal("Rotation"):Connect(function() if Check.Visible then arm() end end)
-end
+
 local fbOrig
 function fbSave()
     if fbOrig then return end
@@ -1103,7 +1270,7 @@ local function particlesRestore()
     for i in pairs(fxOff) do if i.Parent then pcall(function() i.Enabled = true end) end end
     fxOff = {}
 end
-local postSweep, postRestore, setQuality, Reg, CFG_FILE, loading, dirty, loadConfig, gui, HEAD, PADL, PADR, curSize, curRatio, isOpen, setOpen, applyLayout, tabHolder, content, selectTab, tHome, tKill, tMisc, tSet, curFps, refreshDash, tabList, setSidebar, applyTheme, sideOpen, sideLabels
+local postSweep, postRestore, setQuality, Reg, CFG_FILE, loading, dirty, loadConfig, touch, gui, HEAD, PADL, PADR, curSize, curRatio, isOpen, setOpen, applyLayout, tabHolder, content, selectTab, tHome, tKill, tMisc, tSet, curFps, refreshDash, tabList, setSidebar, applyTheme, sideOpen, sideLabels
 do
 local POST = {BloomEffect = 1, BlurEffect = 1, ColorCorrectionEffect = 1, DepthOfFieldEffect = 1, SunRaysEffect = 1}
 local postOff = {}
@@ -1292,9 +1459,9 @@ local function setAvatar(img, uid)
         local ok, url = pcall(function()
             return Players:GetUserThumbnailAsync(uid, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
         end)
-        if ok and url then
+        if ok and type(url) == "string" and url ~= "" then
             avCache[uid] = url
-            if img.Parent then img.Image = url end
+            if img.Parent then pcall(function() img.Image = url end) end
         end
     end)
 end
@@ -1459,11 +1626,24 @@ function applyTheme(mode, skipTween)
         e.t0 = e.k0 and nt[e.k0] or e.c0
         e.t1 = e.k1 and nt[e.k1] or e.c1
     end
+    local function colorOr(value, fallback)
+        if typeof(value) == "Color3" then return value end
+        if typeof(fallback) == "Color3" then return fallback end
+        return Color3.new(1, 1, 1)
+    end
     local function setG(a)
+        local alpha = tonumber(a) or 1
+        alpha = math.clamp(alpha, 0, 1)
         for _, e in ipairs(gradReg) do
-            local c0, c1 = e.f0:Lerp(e.t0, a), e.f1:Lerp(e.t1, a)
-            e.cur0, e.cur1 = c0, c1
-            pcall(function() e.g.Color = ColorSequence.new(c0, c1) end)
+            if type(e) == "table" and e.g and e.g.Parent then
+                local f0 = colorOr(e.f0, colorOr(e.cur0, colorOr(e.c0, WHITE)))
+                local f1 = colorOr(e.f1, colorOr(e.cur1, colorOr(e.c1, WHITE)))
+                local t0 = colorOr(e.t0, colorOr(e.c0, f0))
+                local t1 = colorOr(e.t1, colorOr(e.c1, f1))
+                local c0, c1 = f0:Lerp(t0, alpha), f1:Lerp(t1, alpha)
+                e.cur0, e.cur1 = c0, c1
+                pcall(function() e.g.Color = ColorSequence.new(c0, c1) end)
+            end
         end
     end
     if gradDrv then
@@ -1516,7 +1696,7 @@ local function saveConfig()
     data._keybinds = S.keybinds
     pcall(function() writefile(BASE .. CFG_FILE, HttpService:JSONEncode(data)) end)
 end
-local function touch()
+touch = function()
     if loading or dirty then return end
     dirty = true
     task.delay(1.5, function()
@@ -2426,6 +2606,61 @@ do
     local cPerf = sD:Group("Performa ESP", 2)
     cPerf:Slider("ESP_Rate", "Refresh ESP", 100, 1000, 250, 50, function(v) S.espMs = v end, "ms")
     cPerf:Slider("ESP_HLMax", "Maks highlight objek", 0, 27, 8, 1, function(v) S.hlMax = v end)
+    local cKDet = sD:Group("Detektor jenis killer", 1)
+    local killerPopup, killerPopupLabel
+    cKDet:Toggle("PAR_KillerDetector", "Detektor jenis killer", false, function(v)
+        S.killerDetector.on = v
+        if killerPopup then killerPopup.Visible = v end
+    end)
+    killerPopup = new("Frame", {Name = "CUQYKillerTypePopup", Size = UDim2.fromOffset(230, 40),
+        AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 14), BackgroundColor3 = T.card,
+        BorderSizePixel = 0, Visible = false, ZIndex = 90}, gui)
+    round(killerPopup, 8)
+    panel(killerPopup)
+    outline(killerPopup, Color3.fromRGB(255, 70, 70), 1.25)
+    killerPopupLabel = mkLabel(killerPopup, "JENIS KILLER: MENCARI...", 11, T.dim, F_BOLD)
+    killerPopupLabel.Position = UDim2.fromOffset(10, 0)
+    killerPopupLabel.Size = UDim2.new(1, -20, 1, 0)
+    killerPopupLabel.TextTruncate = Enum.TextTruncate.AtEnd
+    killerPopupLabel.ZIndex = 91
+    S.killerDetector.popup = killerPopup
+    task.spawn(function()
+        while running do
+            if S.killerDetector.on and killerPopup and killerPopup.Parent then
+                local foundTypes, unknown = {}, false
+                for _, player in ipairs(Players:GetPlayers()) do
+                    if player ~= lp then
+                        local teamName = player.Team and player.Team.Name:lower() or ""
+                        local char = player.Character
+                        local explicit = teamName:find("killer", 1, true) or teamName:find("slasher", 1, true) or teamName:find("traitor", 1, true)
+                        if char then
+                            explicit = explicit or char:GetAttribute("MorphedKiller") ~= nil or char:GetAttribute("SelectedKiller") ~= nil
+                        end
+                        local typ = S.killerTypeFromContainers(char, player)
+                        if roleOf(player) == "killer" or explicit or typ then
+                            if typ then
+                                local label = tostring(typ)
+                                if not table.find(foundTypes, label) then foundTypes[#foundTypes + 1] = label end
+                            else
+                                unknown = true
+                            end
+                        end
+                    end
+                end
+                if #foundTypes > 0 then
+                    killerPopupLabel.Text = "JENIS KILLER: " .. table.concat(foundTypes, ", ")
+                    killerPopupLabel.TextColor3 = Color3.fromRGB(255, 90, 90)
+                elseif unknown then
+                    killerPopupLabel.Text = "JENIS KILLER: BELUM TERUNGKAP"
+                    killerPopupLabel.TextColor3 = T.dim
+                else
+                    killerPopupLabel.Text = "JENIS KILLER: BELUM TERUNGKAP"
+                    killerPopupLabel.TextColor3 = T.dim
+                end
+            end
+            task.wait(0.8)
+        end
+    end)
     local cCone = sP:Group("Area liat killer (tanah)", 2)
     cCone:Toggle("Cone_On", "Aktif", true, function(v) S.cone.on = v end)
     cCone:Slider("Cone_Angle", "Sudut area killer", 20, 120, 60, 5, function(v) S.cone.angle = v end)
@@ -2497,8 +2732,16 @@ do
     end))
 end
 local cSC = tSurv:Group("Auto skill check", 1)
-cSC:Toggle("SC_Enabled", "Enabled (F6)", true, function(v) S.sc.enabled = v end)
-cSC:Dropdown("SC_Mode", "Mode", {"Instant", "Perfect", "Great", "Random"}, "Perfect", function(v) S.sc.mode = v end)
+cSC:Toggle("SC_Enabled", "Auto skill check (F6)", S.sc.enabled, function(v)
+    S.sc.enabled, S.autoSkill.Active = v == true, v == true
+    if not S.autoSkill.Active then S.autoSkill.Reset(); S.autoSkill.ApplySpeed(false) end
+end)
+cSC:Slider("SC_Speed", "Skill check speed", 0.1, 3, 1, 0.1, function(v) S.autoSkill.Speed = tonumber(v) or 1 end, "x")
+cSC:Dropdown("SC_Mode", "Method", {"Normal", "Perfect"}, S.sc.mode, function(v)
+    if v == "Normal" or v == "Perfect" then S.autoSkill.Mode, S.sc.mode = v, v; S.autoSkill.Reset() end
+end)
+cSC:Toggle("SC_KingScourge", "Auto Normal Skill Check (King's Scourge)", false, function(v) S.autoSkill.KingScourge = v == true end)
+cSC:Toggle("SC_HideUI", "Hide skill check UI", false, function(v) S.autoSkill.HideUI = v == true; S.autoSkill.HideUIApply() end)
 -- ===== Putar generator (tombol GEN di layar) =====
 -- Dasar: recon generator 2026-12-03. Server ngitung progres ~0.9%/dtk per sesi repair (PlayersRepairingCount); client cuma ngirim
 -- RepairEvent(titik, true/false, nil, guid, karakter). Tap GEN pas lagi repair: karakter pindah (CFrame) ke sisi generator di samping,
@@ -2848,8 +3091,7 @@ do local function parryInit()
         local now, c = os.clock(), kKeyC[k.char]
         if c and now - c.t < 0.5 then return c.key end
         local pl = Players:GetPlayerFromCharacter(k.char)
-        local detected = killerTypeFromContainer(k.char) or killerTypeFromContainer(pl)
-        local cand = {detected, k.char:GetAttribute("MorphedKiller"), k.char:GetAttribute("SelectedKiller"), pl and pl:GetAttribute("SelectedKiller"), pl and pl:GetAttribute("MorphedKiller")}
+        local cand = {k.char:GetAttribute("MorphedKiller"), k.char:GetAttribute("SelectedKiller"), pl and pl:GetAttribute("SelectedKiller"), pl and pl:GetAttribute("MorphedKiller")}
         local key = "killer"
         for i = 1, 4 do
             local v = cand[i]
@@ -3058,11 +3300,6 @@ do local function parryInit()
         end
     end)
     addPCKeybind(cPar, "AutoParry")
-    local killerPopup, killerPopupLabel
-    cPar:Toggle("PAR_KillerDetector", "Detektor jenis killer", false, function(v)
-        S.killerDetector.on = v
-        if killerPopup then killerPopup.Visible = v end
-    end)
     S.parry.pre = false
     S.parry.aimGate, S.parry.aimMin, S.parry.closeMin = false, -0.25, 8
     S.parry.rayGate, S.parry.rayTol, S.parry.zoneManual, S.parry.rayMinD = false, 4, false, 5
@@ -3088,55 +3325,6 @@ do local function parryInit()
     cParX:Slider("PAR_LungeHand", "Jangkauan tangan killer", 0, 6, 2.5, 0.5, function(v) S.parry.lungeHand = v end, "m")
     cParX:Slider("PAR_NearIgnore", "Abaikan halangan jika dekat", 0, 12, 6, 1, function(v) S.parry.nearIgnore = v end, "m")
     cParX:Toggle("PAR_Log", "Catat log parry (debug)", false, function(v) PARRY_LOG = v end)
-    killerPopup = new("Frame", {Name = "CUQYKillerTypePopup", Size = UDim2.fromOffset(230, 40),
-        AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 14), BackgroundColor3 = T.card,
-        BorderSizePixel = 0, Visible = false, ZIndex = 90}, gui)
-    round(killerPopup, 8)
-    panel(killerPopup)
-    outline(killerPopup, Color3.fromRGB(255, 70, 70), 1.25)
-    killerPopupLabel = mkLabel(killerPopup, "JENIS KILLER: MENCARI...", 11, T.dim, F_BOLD)
-    killerPopupLabel.Position = UDim2.fromOffset(10, 0)
-    killerPopupLabel.Size = UDim2.new(1, -20, 1, 0)
-    killerPopupLabel.TextTruncate = Enum.TextTruncate.AtEnd
-    killerPopupLabel.ZIndex = 91
-    S.killerDetector.popup = killerPopup
-    task.spawn(function()
-        while running do
-            if S.killerDetector.on and killerPopup and killerPopup.Parent then
-                local foundTypes, unknown = {}, false
-                for _, player in ipairs(Players:GetPlayers()) do
-                    if player ~= lp then
-                        local teamName = player.Team and player.Team.Name:lower() or ""
-                        local char = player.Character
-                        local explicit = teamName:find("killer", 1, true) or teamName:find("slasher", 1, true) or teamName:find("traitor", 1, true)
-                        if char then
-                            explicit = explicit or char:GetAttribute("MorphedKiller") ~= nil or char:GetAttribute("SelectedKiller") ~= nil
-                        end
-                        local typ = S.killerTypeFromContainers(char, player)
-                        if roleOf(player) == "killer" or explicit or typ then
-                            if typ then
-                                local label = tostring(typ)
-                                if not table.find(foundTypes, label) then foundTypes[#foundTypes + 1] = label end
-                            else
-                                unknown = true
-                            end
-                        end
-                    end
-                end
-                if #foundTypes > 0 then
-                    killerPopupLabel.Text = "JENIS KILLER: " .. table.concat(foundTypes, ", ")
-                    killerPopupLabel.TextColor3 = Color3.fromRGB(255, 90, 90)
-                elseif unknown then
-                    killerPopupLabel.Text = "JENIS KILLER: BELUM TERUNGKAP"
-                    killerPopupLabel.TextColor3 = T.dim
-                else
-                    killerPopupLabel.Text = "JENIS KILLER: BELUM TERUNGKAP"
-                    killerPopupLabel.TextColor3 = T.dim
-                end
-            end
-            task.wait(0.8)
-        end
-    end)
     local learned, recent, nopar, stats, idReach, idLag = {}, {}, {}, {}, {}, {}
     local PFILE = BASE .. "CUQY_parry_btn.json" -- cuma nyimpen tombol/key parry; data animasi ga ditulis ke file
     local pDirty = false
@@ -3417,6 +3605,7 @@ do local function parryInit()
             local P = S.parry
             if ch:GetAttribute("Parry") and P.firedT and os.clock() - P.firedT < 1.2 then
                 plog("PARRY ATTR nyala", ("+%.3fs sejak FIRE"):format(os.clock() - P.firedT))
+                notify("Auto parry", "Parry aktif — status karakter terkonfirmasi")
                 local dly, pg0, sk = os.clock() - P.firedT, P.firePing or 0, P.fireSkin or "?"
                 local st = skinStats[sk]
                 if not st then st = {n = 0, sum = 0, min = 9, max = 0} skinStats[sk] = st end
@@ -3490,31 +3679,74 @@ do local function parryInit()
     end
     local function attempt(ch, hum)
         local P = S.parry
-        local hn, hwhy
-        local po = parryObj()
-        if po then
-            task.spawn(function()
-                local okP, errP = pcall(po.Parry, po)
-                plog("  Parry() selesai | ok", okP, errP or "")
-            end)
-            hn = 1
-        else
-            hn, hwhy = pressHandlerSlow()
+        local function active()
+            return ch:GetAttribute("Parry") == true or ch:GetAttribute("ParrySpent") == true
         end
-        if hn > 0 then
+        local function waitActive(timeout)
+            local deadline = os.clock() + timeout
+            repeat
+                if active() then return true end
+                task.wait()
+            until os.clock() >= deadline
+            return active()
+        end
+        local function rightClick()
+            local vim
+            local x, y, button
+            local ok, err = pcall(function()
+                vim = game:GetService("VirtualInputManager")
+                local pos = UIS:GetMouseLocation()
+                x, y = math.floor(pos.X), math.floor(pos.Y)
+                button = Enum.UserInputType.MouseButton2.Value
+                vim:SendMouseButtonEvent(x, y, button, true, game, 0)
+                task.wait(0.05)
+                vim:SendMouseButtonEvent(x, y, button, false, game, 0)
+            end)
+            if not ok and vim and x and y and button then
+                pcall(function() vim:SendMouseButtonEvent(x, y, button, false, game, 0) end)
+            end
+            return ok, err
+        end
+        local okRight, errRight = rightClick()
+        plog("  right-click dagger", okRight, errRight or "")
+        if okRight and waitActive(0.35) then
             task.delay(0.3, function()
-                plog("  +0.3s setelah handler | Parry attr", tostring(ch:GetAttribute("Parry")), "| ParrySpent", tostring(ch:GetAttribute("ParrySpent")), "| WalkSpeed", hum.WalkSpeed)
+                plog("  +0.3s setelah klik kanan | Parry attr", tostring(ch:GetAttribute("Parry")), "| ParrySpent", tostring(ch:GetAttribute("ParrySpent")), "| WalkSpeed", hum.WalkSpeed)
             end)
-            return 0
+            return 1
         end
-        plog("  handler asli ga bisa:", hwhy)
+        local po = parryObj()
+        if po and type(po.Parry) == "function" then
+            local okP, errP = pcall(po.Parry, po)
+            plog("  Parry() selesai | ok", okP, errP or "")
+            if okP and waitActive(0.35) then
+                task.delay(0.3, function()
+                    plog("  +0.3s setelah handler | Parry attr", tostring(ch:GetAttribute("Parry")), "| ParrySpent", tostring(ch:GetAttribute("ParrySpent")), "| WalkSpeed", hum.WalkSpeed)
+                end)
+                return 0
+            end
+        else
+            plog("  ParryClient.Parry tidak tersedia; lanjut ke handler tombol")
+        end
+        local hn, hwhy = pressHandlerSlow()
+        if hn > 0 then
+            if waitActive(0.35) then
+                task.delay(0.3, function()
+                    plog("  +0.3s setelah handler | Parry attr", tostring(ch:GetAttribute("Parry")), "| ParrySpent", tostring(ch:GetAttribute("ParrySpent")), "| WalkSpeed", hum.WalkSpeed)
+                end)
+                return 0
+            end
+            plog("  handler tombol terpicu tetapi status parry belum aktif; lanjut ke aktivasi tool", hwhy or "")
+        else
+            plog("  handler asli ga bisa:", hwhy)
+        end
         local function on()
             local t0 = os.clock()
             repeat
-                if ch:GetAttribute("Parry") then return true end
+                if active() then return true end
                 task.wait()
             until os.clock() - t0 > 0.3
-            return false
+            return active()
         end
         local steps = {
             function() pressReal(ch, hum) end,
@@ -3526,9 +3758,16 @@ do local function parryInit()
                 if r then r:FireServer(ch) end
             end,
         }
-        local hasPress = P.btn or P.key or P.btnInst
-        local order = {}
-        for _, i in ipairs({P.method, 2, 3, 1}) do
+        local bp = lp:FindFirstChild("Backpack")
+        local hasTool = ch:FindFirstChild("Parrying Dagger") or (bp and bp:FindFirstChild("Parrying Dagger"))
+        local hasPress = P.btn or P.key or P.btnInst or hasTool
+        local order, candidates = {}, {}
+        if hasPress then
+            candidates = {1, P.method, 2, 3}
+        else
+            candidates = {P.method, 2, 3}
+        end
+        for _, i in ipairs(candidates) do
             local dup = false
             for _, o in ipairs(order) do if o == i then dup = true end end
             if not dup and (i ~= 1 or hasPress) then order[#order + 1] = i end
@@ -3552,8 +3791,9 @@ do local function parryInit()
         st[key] = (st[key] or 0) + 1
         local arah = pd.front and "depan" or "samping/belakang"
         if pd.pierced then
-            S.parry.res = ("KENA walau parry (%s)"):format(arah)
+            S.parry.res = ("GAGAL — serangan tembus walau parry (%s)"):format(arah)
             S.parry.resT = os.clock()
+            notify("Auto parry", "GAGAL — serangan tembus parry dari " .. arah)
             if pd.front and st.pf >= 2 and st.pf > st.bf and not nopar[id] then
                 nopar[id] = true
                 notify("Auto parry", "ada serangan yang tembus parry dari depan -> di-skip (ga bisa di-parry)")
@@ -3647,7 +3887,8 @@ do local function parryInit()
                 P.okT = t0
                 P.block = t0 + (parryObj() and 0.8 or math.max(P.cdLo, 0.8))
                 P.res = ("parry DITEKAN via %s (%s, killer di %s) | cd>=%.1fs"):format(m == 0 and "handler asli" or ("remote metode " .. m), reason, front and "depan" or "samping/belakang", P.cdLo)
-                if m ~= 0 then notify("Auto parry", "Parry nyala (" .. reason .. ")") end
+                local via = m == 0 and "handler game" or ("metode " .. tostring(m))
+                notify("Auto parry", "Parry dikirim (" .. via .. "; " .. tostring(reason) .. ")")
                 local pd = {id = id, front = front, t = os.clock()}
                 P.pending = pd
                 task.delay(0.9, function() resolvePending(pd) end)
@@ -3657,8 +3898,9 @@ do local function parryInit()
                         while running and os.clock() < tEnd do
                             task.wait(0.05)
                             if killerStunned(k) then
-                                P.res = "parry kena: killer " .. tostring(k.char.Name) .. " ke-stun"
+                                P.res = "PARRY BERHASIL: killer " .. tostring(k.char.Name) .. " ke-stun"
                                 P.resT = os.clock()
+                                notify("Auto parry", "BERHASIL — killer " .. tostring(k.char.Name) .. " ke-stun")
                                 local bb = stunTag(k)
                                 local tS = os.clock()
                                 while running and killerStunned(k) and os.clock() - tS < 4 do task.wait(0.1) end
@@ -3676,6 +3918,7 @@ do local function parryInit()
                     P.block = os.clock() + 1
                 end
                 P.res = ("parry GAGAL (kemungkinan cooldown) | cd>=%.1fs"):format(P.cdLo)
+                notify("Auto parry", P.res)
             end
             P.resT = os.clock()
         end)
@@ -7008,7 +7251,24 @@ xpcall(function()
 
     local cMW = tMs:Group("Fun menu", 1)
     cMW:Toggle("MW_On", "Moonwalk (nyala terus)", false, function(v) X.mw.latch = v mwSync() end)
-    addPCKeybind(cMW, "Moonwalk")
+    local moonKeybindOk = false
+    if type(addPCKeybind) == "function" then
+        moonKeybindOk = pcall(addPCKeybind, cMW, "Moonwalk")
+    end
+    if not moonKeybindOk then
+        local fallbackOk = pcall(function()
+            local button
+            button = cMW:Button("PC keybind — Moonwalk: " .. tostring((S.keybinds and S.keybinds.Moonwalk) or "None"), function()
+                S.keybindCapture = "Moonwalk"
+                if button and button.Parent then button.Text = "Tekan tombol untuk Moonwalk (Esc = kosong)" end
+            end)
+            S.keybindButtons = S.keybindButtons or {}
+            S.keybindButtons.Moonwalk = button
+        end)
+        if not fallbackOk then
+            pcall(function() cMW:Label("Keybind PC Moonwalk tidak tersedia; tombol layar tetap bisa digunakan.") end)
+        end
+    end
     cMW:Toggle("MW_Btn", "Tombol ↑↓ di layar", true, function(v) X.mw.btn = v mwBtnBuild() end)
     cMW:Toggle("MW_Move", "Mode geser tombol", false, function(v) X.mw.move = v mwSync() end)
     cMW:Slider("MW_Swing", "Ayun kanan-kiri", 0, 60, 28, 2, function(v) X.mw.swing = v end, "°")
@@ -7584,7 +7844,6 @@ task.spawn(function()
         task.wait((S.espMs or 250) / 1000)
     end
 end)
-task.spawn(function() while running do pcall(scBind) task.wait(1) end end)
 task.spawn(function()
     while running do
         if S.al.post then pcall(postSweep) end
