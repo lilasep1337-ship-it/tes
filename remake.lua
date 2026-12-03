@@ -1,6 +1,6 @@
 local ICON_ID     = ""
-local ICON_URL    = ""
-local ICON_FILE   = "CUQY_icon.png"
+local ICON_URL    = "https://raw.githubusercontent.com/lilasep1337-ship-it/tes/main/assets/CUQY_icon.png"
+local ICON_FILE   = "CUQY_icon.jpg"
 local SHEET_ID    = ""
 local SHEET_FILE  = "CUQY_icons.png"
 local SOCIAL_ID   = ""
@@ -8,7 +8,7 @@ local SOCIAL_FILE = "CUQY_social.png"
 local LINKS = {
     -- folder aset di GitHub (raw), akhiran "/". Contoh: "https://raw.githubusercontent.com/USER/REPO/BRANCH/assets/"
     -- aset yang belum ada di folder executor diunduh dari sini (nama file = ICON_FILE / SHEET_FILE / SOCIAL_FILE di atas)
-    AssetBase = "https://raw.githubusercontent.com/CUQYscript-hub/CUQYScript-ViolenceDistrict/main/assets/",
+    AssetBase = "https://raw.githubusercontent.com/lilasep1337-ship-it/tes/main/assets/",
 }
 if getgenv().CUQYHub then pcall(getgenv().CUQYHub.Unload) end
 if getgenv().VDHub then pcall(getgenv().VDHub.Unload) end
@@ -85,13 +85,21 @@ local function findFile(name)
         if ok and has then return p end
     end
 end
+local function isImageData(data)
+    return type(data) == "string" and (data:sub(1, 8) == "\137PNG\r\n\26\n" or data:sub(1, 3) == "\255\216\255")
+end
 local function assetOf(id, file)
     if id ~= "" then return id end
     if not getcustomasset then return nil end
     local p = findFile(file)
+    if p and readfile then
+        local okLocal, localData = pcall(readfile, p)
+        if not okLocal or not isImageData(localData) then p = nil end
+    end
     if not p and LINKS.AssetBase ~= "" and writefile then
         local okG, data = pcall(function() return game:HttpGet(LINKS.AssetBase .. file) end)
-        if okG and type(data) == "string" and #data > 100 and data:sub(2, 4) == "PNG" then
+        if okG and type(data) == "string" and #data > 100 and isImageData(data) then
+            -- CUQY_icon.png di repo saat ini berisi JPEG; logo lokal disimpan dengan ekstensi .jpg.
             pcall(writefile, BASE .. file, data)
             p = findFile(file)
         end
@@ -101,8 +109,19 @@ local function assetOf(id, file)
     if ok and a and a ~= "" then return a end
 end
 local function loadLogo()
-    if ICON_ID == "" and ICON_URL ~= "" and writefile and not findFile(ICON_FILE) then
-        pcall(function() writefile(BASE .. ICON_FILE, game:HttpGet(ICON_URL)) end)
+    if ICON_ID == "" and ICON_URL ~= "" and writefile then
+        local p = findFile(ICON_FILE)
+        local valid = false
+        if p and readfile then
+            local okLocal, localData = pcall(readfile, p)
+            valid = okLocal and isImageData(localData)
+        elseif p then
+            valid = true
+        end
+        if not valid then
+            local okRemote, remoteData = pcall(function() return game:HttpGet(ICON_URL) end)
+            if okRemote and isImageData(remoteData) then pcall(writefile, BASE .. ICON_FILE, remoteData) end
+        end
     end
     return assetOf(ICON_ID, ICON_FILE)
 end
@@ -137,6 +156,9 @@ local S = {
     fb = {on = false, bright = 2},
     al = {particles = false, post = false, shadows = false, quality = false, sky = false, tex = false, white = false, grass = false, trees = false, lights = false, perf = false},
     ar = {on = false, ratio = 0.75},
+    keybinds = {AutoParry = "B", SilentAim = "None", Moonwalk = "None"},
+    keybindButtons = {}, keybindCapture = nil,
+    _toggleRegistry = {}, killerDetector = {on = false},
 }
 local roleOf, isSpectator, found, classify, getKillers, survivorState, espFolder, pvis, ovis, selfBB, destroyPlayerVis, destroyObj, update, coneFolder, updateCone, scUnbind, scBind, fbSave, fbApply, fbRestore, shadowsSave, shadowsRestore
 do
@@ -173,6 +195,53 @@ function roleOf(plr)
     local r = roleRaw(plr)
     if c then c.r, c.t, c.ch = r, now, ch else roleC[plr] = {r = r, t = now, ch = ch} end
     return r
+end
+local KILLER_TYPE_FIELDS = {"SelectedKiller", "MorphedKiller", "KillerType", "KillerName", "KillerCharacter", "CharacterName", "Archetype", "Class"}
+local KILLER_TYPE_WORDS = {"veil", "butcher", "stalker", "masked", "abyss", "hidden", "cure", "slasher"}
+local function usableKillerType(value)
+    if type(value) ~= "string" then return nil end
+    value = value:match("^%s*(.-)%s*$")
+    if value == "" then return nil end
+    local lower = value:lower()
+    if lower == "killer" or lower == "slasher" then return nil end
+    return value
+end
+local function killerTypeFromContainer(container)
+    if not container then return nil end
+    for _, name in ipairs(KILLER_TYPE_FIELDS) do
+        local value = usableKillerType(container:GetAttribute(name))
+        if value then return value end
+        local child = container:FindFirstChild(name, true)
+        if child and child:IsA("StringValue") then
+            value = usableKillerType(child.Value)
+            if value then return value end
+        end
+    end
+    for _, value in pairs(container:GetAttributes()) do
+        value = usableKillerType(value)
+        if value then
+            local lower = value:lower()
+            for _, word in ipairs(KILLER_TYPE_WORDS) do
+                if lower:find(word, 1, true) then return value end
+            end
+        end
+    end
+    for _, child in ipairs(container:GetDescendants()) do
+        if child:IsA("StringValue") then
+            local value = usableKillerType(child.Value)
+            if value then
+                local lower, field = value:lower(), child.Name:lower()
+                if field:find("killer", 1, true) or field:find("character", 1, true) or field:find("archetype", 1, true) or field:find("class", 1, true) then return value end
+                for _, word in ipairs(KILLER_TYPE_WORDS) do
+                    if lower:find(word, 1, true) then return value end
+                end
+            end
+        end
+    end
+    return nil
+end
+S.killerTypeFromContainers = function(character, player)
+    return killerTypeFromContainer(character) or killerTypeFromContainer(player)
 end
 local SPEC_WORDS = {"spectat", "lobby", "waiting", "queue", "intermission", "dead", "eliminat"}
 local function specWord(str)
@@ -1430,12 +1499,21 @@ function applyTheme(mode, skipTween)
     if selectTab and S.selTab then selectTab(S.selTab) end
 end
 Reg = {}
+S._toggleRegistry = {}
 CFG_FILE = "CUQY_config.json"
 loading, dirty = true, false
 local function saveConfig()
     if not writefile then return end
     local data = {}
-    for id, r in pairs(Reg) do data[id] = r.get() end
+    for id, r in pairs(Reg) do
+        local ok, value = pcall(r.get)
+        if ok and value ~= nil then data[id] = value end
+    end
+    for id, r in pairs(S._toggleRegistry or {}) do
+        local ok, value = pcall(r.get)
+        if ok and value ~= nil then data[id] = value end
+    end
+    data._keybinds = S.keybinds
     pcall(function() writefile(BASE .. CFG_FILE, HttpService:JSONEncode(data)) end)
 end
 local function touch()
@@ -1452,8 +1530,25 @@ function loadConfig()
     local ok, data = pcall(function() return HttpService:JSONDecode(readfile(p)) end)
     if ok and type(data) == "table" then
         for id, v in pairs(data) do
-            if Reg[id] then pcall(Reg[id].set, v) end
+            local r = Reg[id]
+            if r then
+                pcall(r.set, v)
+            elseif S._toggleRegistry and S._toggleRegistry[id] then
+                pcall(S._toggleRegistry[id].set, v)
+            end
         end
+        if type(data._keybinds) == "table" then
+            for _, name in ipairs({"AutoParry", "SilentAim", "Moonwalk"}) do
+                local key = data._keybinds[name]
+                local valid = key == "None"
+                if type(key) == "string" and not valid then
+                    local okKey, keyCode = pcall(function() return Enum.KeyCode[key] end)
+                    valid = okKey and keyCode ~= nil
+                end
+                if type(key) == "string" and valid then S.keybinds[name] = key end
+            end
+        end
+        if S.refreshKeybindButtons then S.refreshKeybindButtons() end
     end
 end
 do
@@ -1489,15 +1584,30 @@ grad(main, T.bg0, T.bg1, 35, "bg0", "bg1", 0, 0.1)
 grad(outline(main, WHITE, 1), T.hair0, T.hair1, 45, "hair0", "hair1", 0.3, 0.8)
 local uiScale = new("UIScale", {Scale = layoutScale()}, main)
 isOpen = false
+pcall(function() S.originalMouseBehavior, S.originalMouseIcon = UIS.MouseBehavior, UIS.MouseIconEnabled end)
+local function syncCursorToMenu()
+    if not UIS.KeyboardEnabled then return end
+    pcall(function()
+        UIS.MouseBehavior = main.Visible and Enum.MouseBehavior.Default or Enum.MouseBehavior.LockCenter
+        UIS.MouseIconEnabled = main.Visible
+    end)
+end
 function setOpen(v)
     isOpen = v
+    if S.floatButton then S.floatButton.Visible = not v end
     if v then
         main.Visible = true
+        syncCursorToMenu()
         uiScale.Scale = layoutScale() * 0.9
         tw(uiScale, 0.28, {Scale = layoutScale()}, Enum.EasingStyle.Back)
     else
         tw(uiScale, 0.12, {Scale = layoutScale() * 0.94})
-        task.delay(0.12, function() if not isOpen and main then main.Visible = false end end)
+        task.delay(0.12, function()
+            if not isOpen and main then
+                main.Visible = false
+                syncCursorToMenu()
+            end
+        end)
     end
 end
 function applyLayout()
@@ -1530,8 +1640,9 @@ local dragZone = new("Frame", {Size = UDim2.new(1, 0, 0, HEAD), BackgroundTransp
 draggable(dragZone, main)
 -- logo tetap di kiri atas (x tetap, ga geser ke tengah pas sidebar dibuka)
 if ICON then
-    new("ImageLabel", {Size = UDim2.fromOffset(26, 26), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(SB_MIN / 2, HEAD / 2),
-        BackgroundTransparency = 1, Image = ICON, ScaleType = Enum.ScaleType.Fit}, side)
+    local sideLogo = new("ImageLabel", {Size = UDim2.fromOffset(26, 26), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(SB_MIN / 2, HEAD / 2),
+        BackgroundTransparency = 1, Image = ICON, ScaleType = Enum.ScaleType.Fit, ClipsDescendants = true}, side)
+    new("UICorner", {CornerRadius = UDim.new(0.5, 0)}, sideLogo)
 else
     local j = mkLabel(side, "J", 18, T.text, F_BOLD, CENTER)
     j.Size = UDim2.fromOffset(SB_MIN, HEAD)
@@ -1647,12 +1758,15 @@ end
 local fab
 if ICON then
     fab = new("ImageButton", {Size = UDim2.fromOffset(46, 46), Position = UDim2.new(0, 10, 0.5, -23),
-        BackgroundTransparency = 1, Image = ICON, ScaleType = Enum.ScaleType.Fit, AutoButtonColor = false}, gui)
+        BackgroundTransparency = 1, Image = ICON, ScaleType = Enum.ScaleType.Fit, AutoButtonColor = false, ClipsDescendants = true}, gui)
+    new("UICorner", {CornerRadius = UDim.new(0.5, 0)}, fab)
 else
     fab = new("TextButton", {Size = UDim2.fromOffset(46, 46), Position = UDim2.new(0, 10, 0.5, -23),
         BackgroundTransparency = 1, Text = "J", TextSize = 28, Font = F_BOLD, TextColor3 = WHITE,
         TextStrokeTransparency = 0.4, AutoButtonColor = false}, gui)
 end
+S.floatButton = fab
+fab.Visible = not isOpen
 draggable(fab, fab, function() setOpen(not isOpen) end)
 end
 do
@@ -1875,6 +1989,7 @@ function Card:Toggle(id, txt, default, cb, color)
     end
     track(hit.MouseButton1Click:Connect(function() set(not state) end))
     Reg[id] = {get = function() return state end, set = function(v) set(v) end}
+    S._toggleRegistry[id] = {get = function() return state end, set = function(v) set(v) end}
     if color then
         local col = color.default
         local dot = new("TextButton", {Size = UDim2.fromOffset(16, 16), Position = UDim2.new(1, -64, 0.5, -8),
@@ -2021,6 +2136,7 @@ function Card:Button(txt, cb)
     track(b.MouseButton1Down:Connect(function() tw(b, 0.08, {BackgroundColor3 = T.off}) end))
     track(b.MouseButton1Up:Connect(function() tw(b, 0.14, {BackgroundColor3 = T.hov}) end))
     track(b.MouseButton1Click:Connect(function() cb() end))
+    return b
 end
 function Card:Label(txt)
     local l = mkLabel(self.body, txt, 11, T.dim)
@@ -2030,6 +2146,24 @@ function Card:Label(txt)
     l.TextYAlignment = Enum.TextYAlignment.Top
     l.LayoutOrder = self:nextOrder()
     return l
+end
+local KEYBIND_LABELS = {AutoParry = "Auto Parry", SilentAim = "Silent Aim", Moonwalk = "Moonwalk"}
+local function keybindDisplay(name)
+    return tostring((S.keybinds and S.keybinds[name]) or "None")
+end
+S.refreshKeybindButtons = function()
+    for name, button in pairs(S.keybindButtons or {}) do
+        if button and button.Parent then button.Text = "PC keybind — " .. KEYBIND_LABELS[name] .. ": " .. keybindDisplay(name) end
+    end
+end
+local function addPCKeybind(card, name)
+    local button
+    button = card:Button("PC keybind — " .. KEYBIND_LABELS[name] .. ": " .. keybindDisplay(name), function()
+        S.keybindCapture = name
+        if button and button.Parent then button.Text = "Tekan tombol untuk " .. KEYBIND_LABELS[name] .. " (Esc = kosong)" end
+    end)
+    S.keybindButtons[name] = button
+    return button
 end
 local function sideHeader(text, first)
     local h = new("Frame", {Size = UDim2.new(1, -12, 0, first and 14 or 17), BackgroundTransparency = 1, LayoutOrder = nextNav()}, tabHolder)
@@ -2714,7 +2848,8 @@ do local function parryInit()
         local now, c = os.clock(), kKeyC[k.char]
         if c and now - c.t < 0.5 then return c.key end
         local pl = Players:GetPlayerFromCharacter(k.char)
-        local cand = {k.char:GetAttribute("MorphedKiller"), k.char:GetAttribute("SelectedKiller"), pl and pl:GetAttribute("SelectedKiller"), pl and pl:GetAttribute("MorphedKiller")}
+        local detected = killerTypeFromContainer(k.char) or killerTypeFromContainer(pl)
+        local cand = {detected, k.char:GetAttribute("MorphedKiller"), k.char:GetAttribute("SelectedKiller"), pl and pl:GetAttribute("SelectedKiller"), pl and pl:GetAttribute("MorphedKiller")}
         local key = "killer"
         for i = 1, 4 do
             local v = cand[i]
@@ -2922,6 +3057,12 @@ do local function parryInit()
             notify("Auto parry", "Silent aim dimatiin (item beda)")
         end
     end)
+    addPCKeybind(cPar, "AutoParry")
+    local killerPopup, killerPopupLabel
+    cPar:Toggle("PAR_KillerDetector", "Detektor jenis killer", false, function(v)
+        S.killerDetector.on = v
+        if killerPopup then killerPopup.Visible = v end
+    end)
     S.parry.pre = false
     S.parry.aimGate, S.parry.aimMin, S.parry.closeMin = false, -0.25, 8
     S.parry.rayGate, S.parry.rayTol, S.parry.zoneManual, S.parry.rayMinD = false, 4, false, 5
@@ -2947,6 +3088,55 @@ do local function parryInit()
     cParX:Slider("PAR_LungeHand", "Jangkauan tangan killer", 0, 6, 2.5, 0.5, function(v) S.parry.lungeHand = v end, "m")
     cParX:Slider("PAR_NearIgnore", "Abaikan halangan jika dekat", 0, 12, 6, 1, function(v) S.parry.nearIgnore = v end, "m")
     cParX:Toggle("PAR_Log", "Catat log parry (debug)", false, function(v) PARRY_LOG = v end)
+    killerPopup = new("Frame", {Name = "CUQYKillerTypePopup", Size = UDim2.fromOffset(230, 40),
+        AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 14), BackgroundColor3 = T.card,
+        BorderSizePixel = 0, Visible = false, ZIndex = 90}, gui)
+    round(killerPopup, 8)
+    panel(killerPopup)
+    outline(killerPopup, Color3.fromRGB(255, 70, 70), 1.25)
+    killerPopupLabel = mkLabel(killerPopup, "JENIS KILLER: MENCARI...", 11, T.dim, F_BOLD)
+    killerPopupLabel.Position = UDim2.fromOffset(10, 0)
+    killerPopupLabel.Size = UDim2.new(1, -20, 1, 0)
+    killerPopupLabel.TextTruncate = Enum.TextTruncate.AtEnd
+    killerPopupLabel.ZIndex = 91
+    S.killerDetector.popup = killerPopup
+    task.spawn(function()
+        while running do
+            if S.killerDetector.on and killerPopup and killerPopup.Parent then
+                local foundTypes, unknown = {}, false
+                for _, player in ipairs(Players:GetPlayers()) do
+                    if player ~= lp then
+                        local teamName = player.Team and player.Team.Name:lower() or ""
+                        local char = player.Character
+                        local explicit = teamName:find("killer", 1, true) or teamName:find("slasher", 1, true) or teamName:find("traitor", 1, true)
+                        if char then
+                            explicit = explicit or char:GetAttribute("MorphedKiller") ~= nil or char:GetAttribute("SelectedKiller") ~= nil
+                        end
+                        local typ = S.killerTypeFromContainers(char, player)
+                        if roleOf(player) == "killer" or explicit or typ then
+                            if typ then
+                                local label = tostring(typ)
+                                if not table.find(foundTypes, label) then foundTypes[#foundTypes + 1] = label end
+                            else
+                                unknown = true
+                            end
+                        end
+                    end
+                end
+                if #foundTypes > 0 then
+                    killerPopupLabel.Text = "JENIS KILLER: " .. table.concat(foundTypes, ", ")
+                    killerPopupLabel.TextColor3 = Color3.fromRGB(255, 90, 90)
+                elseif unknown then
+                    killerPopupLabel.Text = "JENIS KILLER: BELUM TERUNGKAP"
+                    killerPopupLabel.TextColor3 = T.dim
+                else
+                    killerPopupLabel.Text = "JENIS KILLER: BELUM TERUNGKAP"
+                    killerPopupLabel.TextColor3 = T.dim
+                end
+            end
+            task.wait(0.8)
+        end
+    end)
     local learned, recent, nopar, stats, idReach, idLag = {}, {}, {}, {}, {}, {}
     local PFILE = BASE .. "CUQY_parry_btn.json" -- cuma nyimpen tombol/key parry; data animasi ga ditulis ke file
     local pDirty = false
@@ -4178,6 +4368,7 @@ do
     S.sa = {on = false, radius = 150, maxDist = 150, maxAngle = 180, flat = false, predict = false, circle = true, calls = 0, angleMode = true, fovAngle = 120, part = "Auto", tracer = true, thick = 2, speed = 800, drop = 0, aimMode = "Pas aiming", lastCall = 0}
     local cSA = tSurv:Group("Silent aim (Twist of Fate)", 1)
     local saLbl = cSA:Label("Status: OFF")
+    addPCKeybind(cSA, "SilentAim")
     local pendingTxt
     local function saSay(t) pendingTxt = t end
     -- GUI cuma disentuh dari thread ini (thread game ga punya izin)
@@ -6817,6 +7008,7 @@ xpcall(function()
 
     local cMW = tMs:Group("Fun menu", 1)
     cMW:Toggle("MW_On", "Moonwalk (nyala terus)", false, function(v) X.mw.latch = v mwSync() end)
+    addPCKeybind(cMW, "Moonwalk")
     cMW:Toggle("MW_Btn", "Tombol ↑↓ di layar", true, function(v) X.mw.btn = v mwBtnBuild() end)
     cMW:Toggle("MW_Move", "Mode geser tombol", false, function(v) X.mw.move = v mwSync() end)
     cMW:Slider("MW_Swing", "Ayun kanan-kiri", 0, 60, 28, 2, function(v) X.mw.swing = v end, "°")
@@ -6842,10 +7034,7 @@ xpcall(function()
     cCH:Slider("CH_Y", "Geser vertikal", -150, 150, 0, 1, function(v) X.ch.oy = v chBuild() end, "px")
 
     mwReg = Reg["MW_On"]
-    -- toggle yang menghasilkan input / gerak tidak ikut disimpan di config
-    for _, id in ipairs({"AP_On", "MW_On", "MW_Move", "SB_On"}) do
-        Reg[id] = nil
-    end
+    -- Autosave config sekarang juga menyimpan state toggle fitur yang sebelumnya dikecualikan.
 
     S.xRestore = function()
         X.sb.on, X.mw.latch, X.mw.held = false, false, false
@@ -7281,7 +7470,7 @@ cMenu:Button("Reset config", function()
     notify("Config", "Dihapus, berlaku pas execute ulang")
 end)
 cMenu:Button("Unload CUQY REMAKE", function() cleanup() end)
-cMenu:Label("RightShift = buka/tutup menu. Di HP: tap logo. Setelan kesimpen otomatis.")
+cMenu:Label("PC: Ctrl kanan buka/minimize menu; PgUp panic off, PgDn restore. Di HP: tap logo. Semua toggle dan keybind tersimpan otomatis.")
 do
     -- Profil setelan: 3 slot, nyimpen semua setelan (Reg) ke CUQY_profiles.json. Ukuran/rasio/tema menu ga ikut biar ganti profil ga ngubah tampilan.
     local PF_FILE = "CUQY_profiles.json"
@@ -7431,14 +7620,95 @@ track(RS.RenderStepped:Connect(function(dt)
     if S.fb.on then fbApply() end
     if (S.al.shadows or S.fb.on) and Lighting.GlobalShadows then Lighting.GlobalShadows = false end
 end))
+local panicSnapshot, panicBusy = nil, false
+local function setAllToggles(value)
+    local wasLoading = loading
+    loading = true
+    for _, control in pairs(S._toggleRegistry or {}) do
+        pcall(control.set, value == true)
+    end
+    loading = wasLoading
+end
+local function panicOff()
+    if panicBusy then return end
+    panicBusy = true
+    if not panicSnapshot then
+        panicSnapshot = {}
+        for id, control in pairs(S._toggleRegistry or {}) do
+            local ok, value = pcall(control.get)
+            if ok then panicSnapshot[id] = value == true end
+        end
+    end
+    setAllToggles(false)
+    saveConfig()
+    notify("Panic", "Semua fitur dimatikan — PgDn untuk pulihkan")
+    panicBusy = false
+end
+local function panicRestore()
+    if panicBusy or not panicSnapshot then return end
+    panicBusy = true
+    local snapshot = panicSnapshot
+    panicSnapshot = nil
+    local wasLoading = loading
+    loading = true
+    for id, value in pairs(snapshot) do
+        local control = S._toggleRegistry and S._toggleRegistry[id]
+        if control then pcall(control.set, value == true) end
+    end
+    loading = wasLoading
+    saveConfig()
+    notify("Panic", "State fitur sebelum PgUp dipulihkan")
+    panicBusy = false
+end
 track(UIS.InputBegan:Connect(function(i, gp)
+    if i.UserInputType ~= Enum.UserInputType.Keyboard or not UIS.KeyboardEnabled then return end
+    if UIS:GetFocusedTextBox() then return end
+    if S.keybindCapture then
+        local target = S.keybindCapture
+        local key = i.KeyCode.Name
+        if key == "Escape" then
+            S.keybinds[target] = "None"
+            S.keybindCapture = nil
+            if S.refreshKeybindButtons then S.refreshKeybindButtons() end
+            touch()
+        elseif key == "RightControl" or key == "PageUp" or key == "PageDown" or key == "F6" then
+            notify("Keybind", "Tombol ini dipakai hotkey sistem; pilih tombol lain")
+        else
+            S.keybinds[target] = key
+            S.keybindCapture = nil
+            if S.refreshKeybindButtons then S.refreshKeybindButtons() end
+            touch()
+        end
+        return
+    end
     if gp then return end
-    if i.KeyCode == Enum.KeyCode.RightShift then
+    if i.KeyCode == Enum.KeyCode.RightControl then
         setOpen(not isOpen)
+        return
+    elseif i.KeyCode == Enum.KeyCode.PageUp then
+        panicOff()
+        return
+    elseif i.KeyCode == Enum.KeyCode.PageDown then
+        panicRestore()
+        return
     elseif i.KeyCode == Enum.KeyCode.F6 then
         local r = Reg["SC_Enabled"]
         if r then r.set(not S.sc.enabled) end
         notify("Skill check", S.sc.enabled and "ON" or "OFF")
+        return
+    end
+    local keyName = i.KeyCode.Name
+    local targets = {
+        AutoParry = "PAR_On",
+        SilentAim = "SA_On",
+        Moonwalk = "MW_On",
+    }
+    for bind, toggleId in pairs(targets) do
+        if S.keybinds[bind] == keyName and keyName ~= "None" then
+            local control = S._toggleRegistry and S._toggleRegistry[toggleId]
+            if control then control.set(not control.get()) end
+            return
+        end
     end
 end))
 function cleanup()
@@ -7471,6 +7741,12 @@ function cleanup()
     end
     pcall(S.vigRestore)
     pcall(function() gui:Destroy() end)
+    pcall(function()
+        if UIS.KeyboardEnabled then
+            if S.originalMouseBehavior then UIS.MouseBehavior = S.originalMouseBehavior end
+            if S.originalMouseIcon ~= nil then UIS.MouseIconEnabled = S.originalMouseIcon end
+        end
+    end)
     getgenv().CUQYHub = nil
 end
 getgenv().CUQYHub = {Unload = cleanup, Refresh = refreshDash}
