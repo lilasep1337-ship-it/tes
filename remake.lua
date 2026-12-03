@@ -197,52 +197,110 @@ function roleOf(plr)
     if c then c.r, c.t, c.ch = r, now, ch else roleC[plr] = {r = r, t = now, ch = ch} end
     return r
 end
-local KILLER_TYPE_FIELDS = {"SelectedKiller", "MorphedKiller", "KillerType", "KillerName", "KillerCharacter", "CharacterName", "Archetype", "Class"}
-local KILLER_TYPE_WORDS = {"veil", "butcher", "stalker", "masked", "abyss", "hidden", "cure", "slasher"}
+local KILLER_TYPE_FIELDS = {"SelectedKiller", "MorphedKiller", "KillerType", "KillerName", "KillerCharacter", "CharacterName", "Archetype", "Class", "Killer", "KillerId", "Character", "Loadout"}
+local KILLER_TYPE_WORDS = {"veil", "butcher", "stalker", "masked", "abyss", "hidden", "cure", "slasher", "jacket", "jason", "jeff", "richter", "ritcher"}
+local KNOWN_KILLER_TYPES = {
+    veil = "Veil", butcher = "Butcher", stalker = "Stalker", masked = "Masked",
+    abysswalker = "Abysswalker", hidden = "Hidden", cure = "The Cure",
+    thecure = "The Cure", jason = "Jason", jeff = "Jeff",
+    jacket = "Jacket", richter = "Richter", ritcher = "Richter",
+}
+local KILLER_GENERIC_NAMES = {
+    player = true, character = true, killer = true, survivor = true, humanoid = true,
+    humanoidrootpart = true, torso = true, uppertorso = true, lowertorso = true,
+    head = true, model = true, rig = true, general = false,
+}
 local function usableKillerType(value)
     if type(value) ~= "string" then return nil end
     value = value:match("^%s*(.-)%s*$")
     if value == "" then return nil end
     local lower = value:lower()
-    if lower == "killer" then return nil end
-    return value
+    if lower == "killer" or lower == "survivor" or lower == "slasher" or lower == "general" or lower == "none" or lower == "unknown" then return nil end
+    local compact = lower:gsub("[^%a%d]", "")
+    return KNOWN_KILLER_TYPES[compact] or value
 end
 local function killerTypeFromContainer(container)
     if not container then return nil end
     for _, name in ipairs(KILLER_TYPE_FIELDS) do
-        local value = usableKillerType(container:GetAttribute(name))
+        local raw
+        pcall(function() raw = container:GetAttribute(name) end)
+        local value = usableKillerType(raw)
         if value then return value end
-        local child = container:FindFirstChild(name, true)
-        if child and child:IsA("StringValue") then
-            value = usableKillerType(child.Value)
-            if value then return value end
+        local child
+        pcall(function() child = container:FindFirstChild(name, true) end)
+        if child then
+            if child:IsA("StringValue") then
+                value = usableKillerType(child.Value)
+                if value then return value end
+            elseif child:IsA("ObjectValue") and child.Value then
+                value = usableKillerType(child.Value.Name)
+                if value then return value end
+            end
         end
     end
-    for _, value in pairs(container:GetAttributes()) do
+    local attrs = {}
+    pcall(function() attrs = container:GetAttributes() end)
+    for key, raw in pairs(attrs) do
+        local value = usableKillerType(raw)
         value = usableKillerType(value)
         if value then
-            local lower = value:lower()
+            local lower, field = value:lower(), tostring(key):lower()
+            if field:find("killer", 1, true) or field:find("slasher", 1, true) or field:find("character", 1, true) or field:find("archetype", 1, true) or field:find("class", 1, true) then return value end
             for _, word in ipairs(KILLER_TYPE_WORDS) do
                 if lower:find(word, 1, true) then return value end
             end
         end
     end
-    for _, child in ipairs(container:GetDescendants()) do
-        if child:IsA("StringValue") then
-            local value = usableKillerType(child.Value)
+    local descendants = {}
+    pcall(function() descendants = container:GetDescendants() end)
+    for _, child in ipairs(descendants) do
+        local named = KNOWN_KILLER_TYPES[child.Name:lower():gsub("[^%a%d]", "")]
+        if named then return named end
+        if child:IsA("StringValue") or child:IsA("ObjectValue") then
+            local raw = child:IsA("StringValue") and child.Value or (child.Value and child.Value.Name)
+            local value = usableKillerType(raw)
             if value then
                 local lower, field = value:lower(), child.Name:lower()
-                if field:find("killer", 1, true) or field:find("character", 1, true) or field:find("archetype", 1, true) or field:find("class", 1, true) then return value end
+                if field:find("killer", 1, true) or field:find("character", 1, true) or field:find("archetype", 1, true) or field:find("class", 1, true) or field:find("loadout", 1, true) then return value end
                 for _, word in ipairs(KILLER_TYPE_WORDS) do
                     if lower:find(word, 1, true) then return value end
                 end
             end
         end
     end
+    -- Fallback terakhir: nama model karakter/objek killer. Abaikan nama rig generik.
+    if container:IsA("Model") then
+        local n = usableKillerType(container.Name)
+        if n and not KILLER_GENERIC_NAMES[n:lower()] then return n end
+    end
     return nil
 end
 S.killerTypeFromContainers = function(character, player)
-    return killerTypeFromContainer(character) or killerTypeFromContainer(player)
+    local typ = killerTypeFromContainer(character) or killerTypeFromContainer(player)
+    local function notIdentity(value)
+        if not value or not player then return value end
+        local v = tostring(value):lower():gsub("%s+", "")
+        local names = {
+            tostring(player.Name or ""), tostring(player.DisplayName or ""), tostring(player.UserId or ""),
+        }
+        for _, name in ipairs(names) do
+            if name ~= "" and v == name:lower():gsub("%s+", "") then return nil end
+        end
+        return value
+    end
+    typ = notIdentity(typ)
+    if typ then return typ end
+    -- Beberapa game menaruh data di folder Killer/Loadout yang bukan atribut langsung.
+    for _, root in ipairs({character, player}) do
+        if root then
+            for _, name in ipairs({"Killer", "Killers", "KillerData", "Loadout", "General"}) do
+                local folder
+                pcall(function() folder = root:FindFirstChild(name, true) end)
+                typ = notIdentity(killerTypeFromContainer(folder))
+                if typ then return typ end
+            end
+        end
+    end
 end
 local SPEC_WORDS = {"spectat", "lobby", "waiting", "queue", "intermission", "dead", "eliminat"}
 local function specWord(str)
@@ -3190,20 +3248,82 @@ end, function(e) logQuiet("[CUQYPUQY] Killer FOV error: " .. tostring(e)) end)
     killerPopupLabel.TextTruncate = Enum.TextTruncate.AtEnd
     killerPopupLabel.ZIndex = 91
     S.killerDetector.popup = killerPopup
+    -- Resolver ini mengikuti vd.lua: role killer ditentukan hanya dari Team
+    -- (killer/slasher/traitor) atau atribut Character.MorphedKiller.
+    local function vdIsKillerPlayer(player)
+        local teamName = player.Team and string.lower(player.Team.Name) or ""
+        if teamName:find("killer", 1, true) or teamName:find("slasher", 1, true) or teamName:find("traitor", 1, true) then
+            return true
+        end
+        local character = player.Character
+        local morphed = character and character:GetAttribute("MorphedKiller")
+        return type(morphed) == "string" and morphed ~= ""
+    end
+    local vdKnownKillerTypes = {
+        veil = "Veil", butcher = "Butcher", stalker = "Stalker", masked = "Masked",
+        abysswalker = "Abysswalker", hidden = "Hidden", cure = "Cure", jeff = "Jeff",
+        jason = "Jason",
+    }
+    local function vdKnownKillerType(value)
+        if type(value) ~= "string" then return nil end
+        return vdKnownKillerTypes[string.lower(value):gsub("[^%a%d]", "")] or nil
+    end
+    local function vdReadStringAttribute(instance, names)
+        if not instance then return nil end
+        for _, name in ipairs(names) do
+            local value = instance:GetAttribute(name)
+            if type(value) == "string" and value ~= "" then return value end
+        end
+    end
+    local function vdGetKillerType(player)
+        local typeNames = {"SelectedKiller", "MorphedKiller", "KillerType", "KillerName", "KillerCharacter", "CharacterName", "Archetype", "Class"}
+        local character = player.Character
+        local value = vdReadStringAttribute(player, typeNames) or vdReadStringAttribute(character, typeNames)
+        if value and value ~= "Killer" and value ~= "Slasher" then
+            return vdKnownKillerType(value) or value
+        end
+        for _, container in ipairs({player, character}) do
+            if container then
+                for _, attributeValue in pairs(container:GetAttributes()) do
+                    local known = vdKnownKillerType(attributeValue)
+                    if known then return known end
+                end
+            end
+        end
+        if character then
+            local characterName = character.Name
+            if characterName ~= player.Name and characterName ~= "Character" then
+                return characterName
+            end
+            for _, object in ipairs(character:GetChildren()) do
+                if object:IsA("Tool") and object.Name ~= "" then return object.Name end
+            end
+            for _, object in ipairs(character:GetDescendants()) do
+                local known = vdKnownKillerType(object.Name)
+                if known then return known end
+            end
+        end
+        for _, container in ipairs({player, character}) do
+            if container then
+                for _, object in ipairs(container:GetDescendants()) do
+                    if object:IsA("StringValue") then
+                        local lowerName = string.lower(object.Name)
+                        if lowerName:find("killer", 1, true) or lowerName:find("character", 1, true) or lowerName:find("class", 1, true) then
+                            if object.Value ~= "" and object.Value ~= "Killer" then return object.Value end
+                        end
+                    end
+                end
+            end
+        end
+    end
     task.spawn(function()
         while running do
             if S.killerDetector.on and killerPopup and killerPopup.Parent then
                 local foundTypes, unknown = {}, false
                 for _, player in ipairs(Players:GetPlayers()) do
                     if player ~= lp then
-                        local teamName = player.Team and player.Team.Name:lower() or ""
-                        local char = player.Character
-                        local explicit = teamName:find("killer", 1, true) or teamName:find("slasher", 1, true) or teamName:find("traitor", 1, true)
-                        if char then
-                            explicit = explicit or char:GetAttribute("MorphedKiller") ~= nil or char:GetAttribute("SelectedKiller") ~= nil
-                        end
-                        local typ = S.killerTypeFromContainers(char, player)
-                        if roleOf(player) == "killer" or explicit or typ then
+                        if vdIsKillerPlayer(player) then
+                            local typ = vdGetKillerType(player)
                             if typ then
                                 local label = tostring(typ)
                                 if not table.find(foundTypes, label) then foundTypes[#foundTypes + 1] = label end
