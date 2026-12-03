@@ -1,0 +1,7483 @@
+local ICON_ID     = ""
+local ICON_URL    = ""
+local ICON_FILE   = "CUQY_icon.png"
+local SHEET_ID    = ""
+local SHEET_FILE  = "CUQY_icons.png"
+local SOCIAL_ID   = ""
+local SOCIAL_FILE = "CUQY_social.png"
+local LINKS = {
+    -- folder aset di GitHub (raw), akhiran "/". Contoh: "https://raw.githubusercontent.com/USER/REPO/BRANCH/assets/"
+    -- aset yang belum ada di folder executor diunduh dari sini (nama file = ICON_FILE / SHEET_FILE / SOCIAL_FILE di atas)
+    AssetBase = "https://raw.githubusercontent.com/CUQYscript-hub/CUQYScript-ViolenceDistrict/main/assets/",
+}
+if getgenv().CUQYHub then pcall(getgenv().CUQYHub.Unload) end
+if getgenv().VDHub then pcall(getgenv().VDHub.Unload) end
+local Players = game:GetService("Players")
+local RS = (function()
+    local real = game:GetService("RunService")
+    local prof = {on = false, d = {}}
+    prof.add = function(nm, t0)
+        local dt = (os.clock() - t0) * 1000
+        local r = prof.d[nm]
+        if not r then r = {n = 0, sum = 0, max = 0} prof.d[nm] = r end
+        r.n, r.sum = r.n + 1, r.sum + dt
+        if dt > r.max then r.max = dt end
+    end
+    local function wrapSig(sig)
+        return setmetatable({
+            Connect = function(_, f)
+                local nm = "L?"
+                pcall(function()
+                    nm = "L" .. tostring((debug.info and debug.info(f, "l")) or (debug.getinfo and debug.getinfo(f).linedefined) or "?")
+                end)
+                return sig:Connect(function(...)
+                    if not prof.on then return f(...) end
+                    local t0 = os.clock()
+                    f(...)
+                    prof.add(nm, t0)
+                end)
+            end,
+        }, {__index = function(_, k)
+            local v = sig[k]
+            if type(v) == "function" then return function(_, ...) return v(sig, ...) end end
+            return v
+        end})
+    end
+    return setmetatable({
+        prof = prof,
+        Heartbeat = wrapSig(real.Heartbeat),
+        RenderStepped = wrapSig(real.RenderStepped),
+        Stepped = wrapSig(real.Stepped),
+    }, {__index = function(_, k)
+        local v = real[k]
+        if type(v) == "function" then return function(_, ...) return v(real, ...) end end
+        return v
+    end})
+end)()
+local UIS = game:GetService("UserInputService")
+local TS = game:GetService("TweenService")
+local HttpService = game:GetService("HttpService")
+local Lighting = game:GetService("Lighting")
+local lp = Players.LocalPlayer
+local pg = lp:WaitForChild("PlayerGui")
+local running, conns = true, {}
+local function track(c) conns[#conns + 1] = c return c end
+local function attach(o)
+    local ok = pcall(function() o.Parent = game:GetService("CoreGui") end)
+    if not ok or not o.Parent then
+        pcall(function() o.Parent = (gethui and gethui()) or pg end)
+        if not o.Parent then o.Parent = pg end
+    end
+end
+local notify = function() end
+local FOLDER = "CUQY_hub"
+local BASE = ""
+pcall(function()
+    if makefolder and isfolder then
+        if not isfolder(FOLDER) then makefolder(FOLDER) end
+        if isfolder(FOLDER) then BASE = FOLDER .. "/" end
+    end
+end)
+local function findFile(name)
+    if not isfile then return nil end
+    for _, p in ipairs({BASE .. name, name}) do
+        local ok, has = pcall(isfile, p)
+        if ok and has then return p end
+    end
+end
+local function assetOf(id, file)
+    if id ~= "" then return id end
+    if not getcustomasset then return nil end
+    local p = findFile(file)
+    if not p and LINKS.AssetBase ~= "" and writefile then
+        local okG, data = pcall(function() return game:HttpGet(LINKS.AssetBase .. file) end)
+        if okG and type(data) == "string" and #data > 100 and data:sub(2, 4) == "PNG" then
+            pcall(writefile, BASE .. file, data)
+            p = findFile(file)
+        end
+    end
+    if not p then return nil end
+    local ok, a = pcall(getcustomasset, p)
+    if ok and a and a ~= "" then return a end
+end
+local function loadLogo()
+    if ICON_ID == "" and ICON_URL ~= "" and writefile and not findFile(ICON_FILE) then
+        pcall(function() writefile(BASE .. ICON_FILE, game:HttpGet(ICON_URL)) end)
+    end
+    return assetOf(ICON_ID, ICON_FILE)
+end
+local EXEC = "Unknown"
+pcall(function()
+    local n = identifyexecutor and identifyexecutor()
+    if n then EXEC = tostring(n) end
+end)
+local CATS = {
+    {key = "survivor",  label = "Survivor (sehat)", color = {0, 255, 80}, on = true,  player = true},
+    {key = "injured",   label = "Kena hit",  color = {255, 235, 0},   on = true,  player = true},
+    {key = "knocked",   label = "Jatuh",     color = {255, 40, 40},   on = true,  player = true},
+    {key = "hooked",    label = "Digantung", color = {130, 0, 0},     on = true,  player = true},
+    {key = "chased",    label = "Chased (!)", color = {255, 140, 0},  on = true,  player = true},
+    {key = "killer",    label = "Killer",    color = {0, 150, 255},   on = true,  player = true},
+    {key = "generator", label = "Generator", color = {170, 80, 255},  on = true},
+    {key = "pallet",    label = "Pallet",    color = {0, 230, 255},   on = false},
+    {key = "window",    label = "Window",    color = {255, 235, 0},   on = false},
+    {key = "hook",      label = "Hook",      color = {255, 105, 180}, on = false},
+    {key = "gate",      label = "Exit Gate", color = {255, 255, 255}, on = false},
+    {key = "trap",      label = "Trap",      color = {255, 50, 50},   on = true},
+}
+local CAT = {}
+for _, c in ipairs(CATS) do CAT[c.key] = c end
+local S = {
+    cat = {}, names = true, dist = true, objOn = false, objDist = false, textSize = 13, outline = true, espMs = 250, textDist = 0, maxDist = 600, chaseDist = 40, hookNear = 10,
+    hideSpec = true, palHideDown = true, genHideDone = true, genProgCol = true, genDoneCol = Color3.fromRGB(0, 255, 80), lobby = false,
+    chaseCol = {Color3.fromRGB(0, 255, 80), Color3.fromRGB(255, 235, 0), Color3.fromRGB(255, 40, 40)},
+    cone = {on = true, range = 35, angle = 60, color = Color3.fromRGB(255, 60, 60), transp = 0.75, line = true, lineLen = 15, lineColor = Color3.fromRGB(255, 255, 255), body = false, bodyColor = Color3.fromRGB(60, 255, 90)},
+    sc = {enabled = true, mode = "Perfect"},
+    fov = {on = false, val = 70},
+    fb = {on = false, bright = 2},
+    al = {particles = false, post = false, shadows = false, quality = false, sky = false, tex = false, white = false, grass = false, trees = false, lights = false, perf = false},
+    ar = {on = false, ratio = 0.75},
+}
+local roleOf, isSpectator, found, classify, getKillers, survivorState, espFolder, pvis, ovis, selfBB, destroyPlayerVis, destroyObj, update, coneFolder, updateCone, scUnbind, scBind, fbSave, fbApply, fbRestore, shadowsSave, shadowsRestore
+do
+for _, c in ipairs(CATS) do
+    S.cat[c.key] = {on = c.on, color = Color3.fromRGB(c.color[1], c.color[2], c.color[3])}
+end
+local ROLE_KEYS = {role = 1, team = 1, class = 1, type = 1, side = 1, faction = 1, roletype = 1, playertype = 1}
+local KILLER_BOOL = {iskiller = 1, isslasher = 1}
+local function attrRole(inst)
+    if not inst then return nil end
+    for k, v in pairs(inst:GetAttributes()) do
+        local kl = k:lower()
+        if KILLER_BOOL[kl] and type(v) == "boolean" then return v and "killer" or "survivor" end
+        if ROLE_KEYS[kl] and type(v) == "string" then
+            local s = v:lower()
+            if s:find("killer") or s:find("slasher") then return "killer" end
+            if s:find("survivor") then return "survivor" end
+        end
+    end
+    return nil
+end
+local roleC = setmetatable({}, {__mode = "k"})
+local function roleRaw(plr)
+    if plr.Team then
+        local t = plr.Team.Name:lower()
+        if t:find("killer") or t:find("slasher") then return "killer" end
+        if t:find("survivor") then return "survivor" end
+    end
+    return attrRole(plr) or attrRole(plr.Character) or "survivor"
+end
+function roleOf(plr)
+    local now, c, ch = os.clock(), roleC[plr], plr.Character
+    if c and c.ch == ch and now - c.t < 0.3 then return c.r end
+    local r = roleRaw(plr)
+    if c then c.r, c.t, c.ch = r, now, ch else roleC[plr] = {r = r, t = now, ch = ch} end
+    return r
+end
+local SPEC_WORDS = {"spectat", "lobby", "waiting", "queue", "intermission", "dead", "eliminat"}
+local function specWord(str)
+    str = str:lower()
+    for _, w in ipairs(SPEC_WORDS) do
+        if str:find(w, 1, true) then return true end
+    end
+    return false
+end
+local specC = setmetatable({}, {__mode = "k"})
+local function specRaw(plr)
+    if plr.Team and specWord(plr.Team.Name) then return true end
+    local ch = plr.Character
+    for _, inst in ipairs({plr, ch}) do
+        for k, v in pairs(inst:GetAttributes()) do
+            local kl = k:lower()
+            if type(v) == "boolean" and v and (kl:find("spectat", 1, true) or kl:find("lobby", 1, true)) then return true end
+            if type(v) == "string" and ROLE_KEYS[kl] and specWord(v) then return true end
+        end
+    end
+    return false
+end
+function isSpectator(plr)
+    local now, c, ch = os.clock(), specC[plr], plr.Character
+    if c and c.ch == ch and now - c.t < 0.4 then return c.r end
+    local r = specRaw(plr)
+    if c then c.r, c.t, c.ch = r, now, ch else specC[plr] = {r = r, t = now, ch = ch} end
+    return r
+end
+-- ===== Konteks: role, killer, dan item yang lagi dipakai =====
+-- Fitur khusus satu killer/item tidur sendiri kalau ga cocok (hemat CPU). Yang ga ketahuan (kosong) dianggap cocok.
+local CTX = {on = true, role = "", killer = "", item = ""}
+S.ctx = CTX
+local function ctxRefresh()
+    local ch = lp.Character
+    CTX.role = roleOf(lp) or ""
+    local k = ""
+    if CTX.role == "killer" then
+        for _, a in ipairs({"MorphedKiller", "SelectedKiller"}) do
+            local v = (ch and ch:GetAttribute(a)) or lp:GetAttribute(a)
+            if type(v) == "string" and v ~= "" then k = v:lower() break end
+        end
+    end
+    CTX.killer = k
+    local it = lp:GetAttribute("EquippedItem")
+    it = type(it) == "string" and it:lower() or ""
+    if it == "" then
+        local bp = lp:FindFirstChildOfClass("Backpack")
+        for _, root in ipairs({ch, bp}) do
+            if root then
+                for _, t in ipairs(root:GetChildren()) do
+                    if t:IsA("Tool") then it = t.Name:lower() break end
+                end
+            end
+            if it ~= "" then break end
+        end
+    end
+    CTX.item = it
+end
+-- kind: "dagger" | "tof" (survivor, sesuai item) | "veil" | "stalker" | "hidden" (killer, sesuai killer terpilih)
+function S.awake(kind)
+    if not CTX.on then return true end
+    if kind == "dagger" or kind == "tof" then
+        if CTX.role == "killer" then return false end
+        if CTX.item == "" then return true end
+        return CTX.item:find(kind == "dagger" and "dagger" or "twist", 1, true) ~= nil
+    end
+    if CTX.role == "survivor" then return false end
+    return CTX.killer == "" or CTX.killer:find(kind, 1, true) ~= nil
+end
+pcall(ctxRefresh)
+task.spawn(function()
+    while running do
+        task.wait(0.4)
+        pcall(ctxRefresh)
+    end
+end)
+local MATCH = {
+    generator = function(i) return i:IsA("Model") and i.Name:lower() == "generator" end,
+    window    = function(i) return i:IsA("PVInstance") and i.Name:lower() == "window" end,
+    hook      = function(i) return i:IsA("Model") and i.Name:lower() == "hook" end,
+    pallet    = function(i)
+        if not i:IsA("Model") then return false end
+        local n = i.Name:lower()
+        return n ~= "pallets" and n:find("pallet") ~= nil and n:find("point") == nil and n:find("slide") == nil
+    end,
+    gate      = function(i)
+        if not i:IsA("Model") then return false end
+        local n = i.Name:lower()
+        return n == "exitlever" or n == "gate" or n == "exit" or n:find("exitgate", 1, true) ~= nil or n:find("exit gate", 1, true) ~= nil or n:find("escape", 1, true) ~= nil
+    end,
+    -- trap Butcher: Model "BearTrap" (nama dari user 2026-11-29)
+    trap      = function(i)
+        return i:IsA("Model") and i.Name:lower():find("beartrap", 1, true) ~= nil
+    end,
+}
+found = {}
+for cat in pairs(MATCH) do found[cat] = {} end
+local function topmost(cat, i)
+    local p = i.Parent
+    return not (p and p ~= workspace and MATCH[cat](p))
+end
+local function inCharacter(i)
+    local p = i.Parent
+    while p and p ~= workspace do
+        if Players:GetPlayerFromCharacter(p) then return true end
+        p = p.Parent
+    end
+    return false
+end
+function classify(i)
+    local n = i.Name:lower()
+    if not (n:find("generator") or n:find("window") or n:find("pallet") or n:find("hook") or n:find("beartrap") or n:find("gate") or n:find("exit") or n:find("escape")) then return end
+    for cat, f in pairs(MATCH) do
+        if f(i) and topmost(cat, i) and not inCharacter(i) then found[cat][i] = true return end
+    end
+end
+local STATE_KEYS = {
+    hooked  = {"hook", "sacrific", "caged"},
+    knocked = {"knock", "downed", "isdown", "dying", "crawl", "incap", "carried"},
+    chased  = {"chase", "pursu"},
+}
+local ANIM_KEYS = {
+    hooked  = {"hook", "hang"},
+    knocked = {"crawl", "knock", "downed", "dying", "incap"},
+}
+local STATE_ORDER = {"hooked", "knocked", "chased"}
+local TAG = {hooked = "HOOK", knocked = "DOWN", injured = "HIT"}
+local function hasKey(s, list)
+    for _, k in ipairs(list) do
+        if s:find(k, 1, true) then return true end
+    end
+    return false
+end
+local function mark(text, st)
+    if text:find("unhook", 1, true) then return end
+    for _, s in ipairs(STATE_ORDER) do
+        if hasKey(text, STATE_KEYS[s]) then st[s] = true end
+    end
+end
+local function isStateName(n)
+    return n:find("state", 1, true) or n:find("status", 1, true) or n:find("condition", 1, true)
+end
+local function scanObj(inst, st)
+    if not inst then return end
+    for k, v in pairs(inst:GetAttributes()) do
+        local kl = k:lower()
+        if type(v) == "boolean" then
+            if v then mark(kl, st) end
+        elseif type(v) == "string" and isStateName(kl) then
+            mark(v:lower(), st)
+        end
+    end
+    for _, c in ipairs(inst:GetChildren()) do
+        if c:IsA("BoolValue") then
+            if c.Value then mark(c.Name:lower(), st) end
+        elseif c:IsA("StringValue") then
+            if isStateName(c.Name:lower()) then mark(c.Value:lower(), st) end
+        end
+    end
+end
+local function scanAnims(hum, st)
+    local an = hum:FindFirstChildOfClass("Animator")
+    if not an then return end
+    local ok, tracks = pcall(function() return an:GetPlayingAnimationTracks() end)
+    if not ok then return end
+    for _, t in ipairs(tracks) do
+        local n = t.Name:lower()
+        if not n:find("unhook", 1, true) then
+            for s, keys in pairs(ANIM_KEYS) do
+                if hasKey(n, keys) then st[s] = true end
+            end
+        end
+    end
+end
+local chaseRP = RaycastParams.new()
+chaseRP.FilterType = Enum.RaycastFilterType.Exclude
+function getKillers()
+    local list = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if roleOf(p) == "killer" then
+            local kc = p.Character
+            local kh = kc and kc:FindFirstChild("HumanoidRootPart")
+            if kh then list[#list + 1] = {char = kc, hrp = kh} end
+        end
+    end
+    return list
+end
+local function nearHook(pos)
+    local have = false
+    for h in pairs(found.hook) do
+        if h.Parent then
+            have = true
+            local ok, d = pcall(function() return (h:GetPivot().Position - pos).Magnitude end)
+            if ok and d <= S.hookNear then return true, true end
+        end
+    end
+    return false, have
+end
+function survivorState(plr, char, hum, hrp, killers)
+    local st = {}
+    scanObj(plr, st)
+    scanObj(char, st)
+    scanAnims(hum, st)
+    if not st.chased and S.chaseDist > 0 then
+        for _, k in ipairs(killers) do
+            local delta = hrp.Position - k.hrp.Position
+            if delta.Magnitude <= S.chaseDist then
+                chaseRP.FilterDescendantsInstances = {k.char, char}
+                if not workspace:Raycast(k.hrp.Position, delta, chaseRP) then
+                    st.chased = true
+                    break
+                end
+            end
+        end
+    end
+    if st.hooked then
+        local near, have = nearHook(hrp.Position)
+        if have and not near then st.hooked, st.knocked = nil, true end
+    end
+    local key = "survivor"
+    if st.hooked then key = "hooked"
+    elseif st.knocked then key = "knocked"
+    elseif hum.Health < hum.MaxHealth - 0.5 then key = "injured" end
+    return key, st.chased and true or false
+end
+espFolder = Instance.new("Folder")
+espFolder.Name = "CUQYESP"
+attach(espFolder)
+pvis, ovis, selfBB = {}, {}, {}
+local svC = setmetatable({}, {__mode = "k"})
+local function makeBB(part, offsetY, h)
+    local bb = Instance.new("BillboardGui")
+    bb.Size = UDim2.fromOffset(200, h or 24)
+    bb.StudsOffset = Vector3.new(0, offsetY, 0)
+    bb.AlwaysOnTop = true
+    bb.LightInfluence = 0
+    bb.Adornee = part
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, 0, 1, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Font = Enum.Font.GothamMedium
+    lbl.TextColor3 = Color3.new(1, 1, 1)
+    lbl.RichText = true
+    lbl.TextStrokeTransparency = S.outline and 0.35 or 1
+    lbl.Parent = bb
+    bb.Parent = espFolder
+    return bb, lbl
+end
+local function setLabel(bb, lbl, text, color, size)
+    if lbl.Text ~= text then lbl.Text = text end
+    if lbl.TextColor3 ~= color then lbl.TextColor3 = color end
+    if lbl.TextSize ~= size then lbl.TextSize = size end
+    local en = text ~= ""
+    if bb.Enabled ~= en then bb.Enabled = en end
+end
+function destroyPlayerVis(plr)
+    local v = pvis[plr]
+    if v then
+        pvis[plr] = nil
+        if v.hl then pcall(v.hl.Destroy, v.hl) end
+        if v.nameBB then pcall(v.nameBB.Destroy, v.nameBB) end
+    end
+end
+function destroyObj(inst)
+    local o = ovis[inst]
+    if o then
+        ovis[inst] = nil
+        if o.box then pcall(o.box.Destroy, o.box) end
+        if o.nameBB then pcall(o.nameBB.Destroy, o.nameBB) end
+        if o.distBB then pcall(o.distBB.Destroy, o.distBB) end
+    end
+end
+local function partOf(inst)
+    if inst:IsA("BasePart") then return inst end
+    if inst:IsA("Model") and inst.PrimaryPart then return inst.PrimaryPart end
+    return inst:FindFirstChildWhichIsA("BasePart", true)
+end
+local function halfHeight(inst)
+    local ok, h = pcall(function()
+        if inst:IsA("Model") then return inst:GetExtentsSize().Y end
+        return inst.Size.Y
+    end)
+    return ((ok and h or 4) / 2) + 1.2
+end
+local function createObj(cat, inst)
+    local box = Instance.new("Highlight")
+    box.Adornee = inst
+    box.FillTransparency = 0.6
+    box.OutlineTransparency = 0
+    box.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    box.Parent = espFolder
+    local part = partOf(inst)
+    local o = {cat = cat, box = box, part = part}
+    if part then
+        local hh = halfHeight(inst)
+        o.hh = hh
+        if cat == "generator" then
+            -- persen di TENGAH generator: offset dunia = pusat bounding box - posisi part
+            o.nameBB, o.nameLbl = makeBB(part, 0, 30)
+            local okB, cf = pcall(function() return (inst:GetBoundingBox()) end)
+            if okB and cf then o.nameBB.StudsOffsetWorldSpace = cf.Position - part.Position end
+        else
+            o.nameBB, o.nameLbl = makeBB(part, hh)
+        end
+    end
+    ovis[inst] = o
+    return o
+end
+local GEN_PROG_KEYS = {"progress", "percent", "repair", "completion"}
+local GEN_DONE_KEYS = {"complete", "finish", "repaired", "fixed", "done", "powered"}
+local GEN_SKIP_KEYS = {"max", "speed", "rate", "skill", "time", "count", "player"}
+local genCache = setmetatable({}, {__mode = "k"})
+local function keyHit(name, list)
+    name = name:lower()
+    for _, k in ipairs(list) do
+        if name:find(k, 1, true) then return true end
+    end
+    return false
+end
+local function genScan(inst)
+    local c = {at = os.clock()}
+    local list = {inst}
+    for _, d in ipairs(inst:GetDescendants()) do list[#list + 1] = d end
+    for _, o in ipairs(list) do
+        for k, v in pairs(o:GetAttributes()) do
+            if type(v) == "number" and not c.prog and keyHit(k, GEN_PROG_KEYS) and not keyHit(k, GEN_SKIP_KEYS) then
+                c.prog = {o, k}
+            elseif type(v) == "boolean" and not c.done and keyHit(k, GEN_DONE_KEYS) then
+                c.done = {o, k}
+            end
+        end
+        if o:IsA("NumberValue") or o:IsA("IntValue") then
+            if not c.prog and keyHit(o.Name, GEN_PROG_KEYS) and not keyHit(o.Name, GEN_SKIP_KEYS) then c.prog = {o} end
+        elseif o:IsA("BoolValue") then
+            if not c.done and keyHit(o.Name, GEN_DONE_KEYS) then c.done = {o} end
+        end
+    end
+    return c
+end
+local function genRead(ref)
+    local o, k = ref[1], ref[2]
+    if not o.Parent then return nil end
+    if k then return o:GetAttribute(k) end
+    return o.Value
+end
+local function genProgress(inst)
+    local c = genCache[inst]
+    if not c or (not c.prog and not c.done and os.clock() - c.at > 3) then
+        c = genScan(inst)
+        genCache[inst] = c
+    end
+    local done, prog = false, nil
+    if c.done then
+        local v = genRead(c.done)
+        if v == nil then genCache[inst] = nil elseif v == true then done = true end
+    end
+    if c.prog then
+        local v = genRead(c.prog)
+        if v == nil then
+            genCache[inst] = nil
+        elseif type(v) == "number" then
+            local name = c.prog[2] or c.prog[1].Name
+            if c.pct or v > 1 or name:lower():find("percent", 1, true) then c.pct = true v = v / 100 end
+            prog = math.clamp(v, 0, 1)
+            if prog >= 0.995 then done = true end
+        end
+    end
+    return prog, done
+end
+local PAL_DOWN_KEYS = {"drop", "fall", "down", "broken", "destroy"}
+local palCache = setmetatable({}, {__mode = "k"})
+local function palletDownRaw(inst)
+    local c = palCache[inst]
+    if not c or (not c.ref and os.clock() - c.at > 3) then
+        c = {at = os.clock()}
+        local list = {inst}
+        for _, d in ipairs(inst:GetDescendants()) do list[#list + 1] = d end
+        for _, o in ipairs(list) do
+            if c.ref then break end
+            for k, v in pairs(o:GetAttributes()) do
+                if type(v) == "boolean" and keyHit(k, PAL_DOWN_KEYS) then c.ref = {o, k} break end
+            end
+            if not c.ref and o:IsA("BoolValue") and keyHit(o.Name, PAL_DOWN_KEYS) then c.ref = {o} end
+        end
+        palCache[inst] = c
+    end
+    if not c.ref then
+        local intact = inst:FindFirstChild("Intact")
+        if not intact then return inst:FindFirstChild("Broken") ~= nil end
+        local n = 0
+        for _, d in ipairs(intact:GetDescendants()) do
+            if d:IsA("BasePart") then
+                n = n + 1
+                if d.Transparency < 0.99 then return false end
+            end
+        end
+        return n > 0
+    end
+    local v = genRead(c.ref)
+    if v == nil then palCache[inst] = nil return false end
+    return v == true
+end
+local palRes = setmetatable({}, {__mode = "k"})
+local function palletDown(inst)
+    local r, now = palRes[inst], os.clock()
+    if r and now - r.t < 1.5 then return r.v end
+    local v = palletDownRaw(inst)
+    if r then r.v, r.t = v, now else palRes[inst] = {v = v, t = now} end
+    return v
+end
+S.partOf, S.genProgress, S.palletDown = partOf, genProgress, palletDownRaw
+local objAt, lobbySince = 0, nil
+local ESP_WHITE = Color3.new(1, 1, 1)
+local function esc(t)
+    return (t:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+end
+local function rich(t, col)
+    return '<font color="#' .. col:ToHex() .. '">' .. esc(t) .. "</font>"
+end
+local DIST_TXT = {}
+local function distTxt(d)
+    local t = DIST_TXT[d]
+    if not t then
+        t = '<font color="#FFFFFF">[' .. d .. "M]</font>"
+        DIST_TXT[d] = t
+    end
+    return t
+end
+function update()
+    local now = os.clock()
+    local lc = lp.Character
+    local lhrp = lc and lc:FindFirstChild("HumanoidRootPart")
+    local maxD = S.maxDist > 0 and S.maxDist or math.huge
+    local textMax = S.textDist > 0 and S.textDist or math.huge
+    local ts = S.textSize
+    local killers = getKillers()
+    local lobby = false
+    if S.hideSpec then
+        local live = false
+        for g in pairs(found.generator) do
+            if g.Parent and g:IsDescendantOf(workspace) then live = true break end
+        end
+        local raw = (not live) or isSpectator(lp)
+        -- debounce: masuk lobby harus stabil ~1 detik, biar deteksi yang flap ga ngancurin/ngebuat ulang ESP (kedut)
+        if raw then lobbySince = lobbySince or now else lobbySince = nil end
+        lobby = raw and (now - lobbySince) >= 1
+    else
+        lobbySince = nil
+    end
+    S.lobby = lobby
+    if lobby then
+        for plr in pairs(pvis) do destroyPlayerVis(plr) end
+        for inst in pairs(ovis) do destroyObj(inst) end
+        if selfBB.bb then selfBB.bb.Enabled = false end
+        return
+    end
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= lp then
+            local char = plr.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            local role = roleOf(plr)
+            local alive = hrp and hum and hum.Health > 0 and not (S.hideSpec and isSpectator(plr))
+            local key = role
+            if alive and role == "survivor" then
+                -- scan state (atribut/anim/raycast) itu bagian paling berat -> dicache 0.45 dtk per player
+                local sc = svC[plr]
+                if not sc or sc.ch ~= char or now - sc.t >= 0.45 then
+                    local k = survivorState(plr, char, hum, hrp, killers)
+                    if sc then sc.k, sc.t, sc.ch = k, now, char else sc = {k = k, t = now, ch = char} svC[plr] = sc end
+                end
+                key = sc.k
+                if not S.cat[key].on then key = "survivor" end
+            end
+            if alive and S.cat[key].on then
+                local v = pvis[plr]
+                if not v or v.char ~= char or not v.hl.Parent then
+                    destroyPlayerVis(plr)
+                    local hl = Instance.new("Highlight")
+                    hl.Adornee = char
+                    hl.FillTransparency = 0.6
+                    hl.OutlineTransparency = 0
+                    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                    hl.Parent = espFolder
+                    local nbb, nlbl = makeBB(hrp, 3.4)
+                    v = {hl = hl, nameBB = nbb, nameLbl = nlbl, char = char}
+                    pvis[plr] = v
+                end
+                local c = S.cat[key].color
+                v.baseCol = c
+                local vl = S.vlock
+                local vk = vl and vl.on and vl.set[plr]
+                if vk then c = (vk == "lock") and vl.colLock or vl.colFov end
+                if v.hl.FillColor ~= c then v.hl.FillColor, v.hl.OutlineColor = c, c end
+                local dist = lhrp and math.floor((hrp.Position - lhrp.Position).Magnitude)
+                -- satu baris: Nama [tag] berwarna + [72M] putih; string rich dicache, cuma dibuat ulang kalau berubah
+                local tag = TAG[key]
+                local nameTxt = plr.DisplayName .. (tag and (" [" .. tag .. "]") or "") .. (vk == "lock" and " [LOCK]" or "")
+                local txt = ""
+                if S.names then
+                    if v.nk ~= nameTxt or v.nc ~= c then v.nk, v.nc, v.nr = nameTxt, c, rich(nameTxt, c) end
+                    txt = v.nr
+                end
+                if S.dist and dist then txt = txt .. (txt ~= "" and " " or "") .. distTxt(dist) end
+                if dist and dist > textMax then txt = "" end
+                setLabel(v.nameBB, v.nameLbl, txt, ESP_WHITE, ts)
+            else
+                destroyPlayerVis(plr)
+            end
+        end
+    end
+    for plr in pairs(pvis) do if not plr.Parent then destroyPlayerVis(plr) end end
+    local lhum = lc and lc:FindFirstChildOfClass("Humanoid")
+    local lvl = 0
+    if S.cat.chased.on and lhrp and lhum and lhum.Health > 0 and roleOf(lp) == "survivor" then
+        local _, chasedNow = survivorState(lp, lc, lhum, lhrp, killers)
+        if chasedNow then
+            local base = S.chaseDist > 0 and S.chaseDist or 40
+            local dk = math.huge
+            for _, k in ipairs(killers) do
+                dk = math.min(dk, (lhrp.Position - k.hrp.Position).Magnitude)
+            end
+            lvl = dk <= base * 0.4 and 3 or (dk <= base * 0.75 and 2 or 1)
+        end
+    end
+    if lvl > 0 then
+        if not selfBB.bb or not selfBB.bb.Parent or selfBB.bb.Adornee ~= lhrp then
+            if selfBB.bb then pcall(function() selfBB.bb:Destroy() end) end
+            selfBB.bb, selfBB.lbl = makeBB(lhrp, 6.6, 44)
+        end
+        setLabel(selfBB.bb, selfBB.lbl, string.rep("!", lvl), S.chaseCol[lvl], ts + 16)
+    elseif selfBB.bb then
+        selfBB.bb.Enabled = false
+    end
+    -- objek: pass berat (GetDescendants/pivot) dibatasi ~1.2x per detik
+    if now - objAt < 0.8 then return end
+    objAt = now
+    local plCount = 0
+    for _ in pairs(pvis) do plCount = plCount + 1 end
+    local hlBudget = math.max(0, math.min(S.hlMax or 8, 30 - plCount))
+    local cand = {}
+    for cat, set in pairs(found) do
+        local isGen = cat == "generator"
+        local enabled = S.cat[cat].on and (isGen or cat == "trap" or S.objOn)
+        for inst in pairs(set) do
+            if not inst:IsDescendantOf(workspace) then
+                set[inst] = nil
+                destroyObj(inst)
+            elseif not enabled then
+                destroyObj(inst)
+            else
+                local dist = lhrp and (inst:GetPivot().Position - lhrp.Position).Magnitude
+                if dist and dist > maxD then
+                    local o = ovis[inst]
+                    if o then
+                        o.box.Enabled = false
+                        if o.nameBB then o.nameBB.Enabled = false end
+                        if o.distBB then o.distBB.Enabled = false end
+                    end
+                else
+                    local prog, done
+                    if isGen then prog, done = genProgress(inst) end
+                    if (isGen and S.genHideDone and done) or (cat == "pallet" and S.palHideDown and palletDown(inst)) then
+                        destroyObj(inst)
+                    else
+                        local o = ovis[inst] or createObj(cat, inst)
+                        local c = S.cat[cat].color
+                        if isGen and S.genProgCol and prog then c = c:Lerp(S.genDoneCol, prog) end
+                        if o.box.FillColor ~= c then o.box.FillColor, o.box.OutlineColor = c, c end
+                        cand[#cand + 1] = {o = o, d = dist or 0}
+                        if o.nameBB then
+                            local ds = (S.objDist and dist) and ("[%dM]"):format(math.floor(dist)) or nil
+                            if isGen then
+                                local txt = prog and (math.floor(prog * 100 + 0.5) .. "%") or "GEN"
+                                setLabel(o.nameBB, o.nameLbl, txt, c, ts + 4)
+                                if ds and not o.distBB and o.part then
+                                    o.distBB, o.distLbl = makeBB(o.part, -(o.hh or 3))
+                                end
+                                if o.distBB then setLabel(o.distBB, o.distLbl, ds or "", ESP_WHITE, ts) end
+                            else
+                                local txt = S.names and rich(CAT[cat].label, c) or ""
+                                if ds then txt = txt .. (txt ~= "" and " " or "") .. rich(ds, ESP_WHITE) end
+                                setLabel(o.nameBB, o.nameLbl, txt, ESP_WHITE, ts)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    table.sort(cand, function(a, b) return a.d < b.d end)
+    for idx, e in ipairs(cand) do
+        local en = idx <= hlBudget
+        if e.o.box.Enabled ~= en then e.o.box.Enabled = en end
+    end
+end
+S.espRestyle = function()
+    local st = S.outline and 0.35 or 1
+    for _, v in pairs(pvis) do if v.nameLbl then v.nameLbl.TextStrokeTransparency = st end end
+    for _, o in pairs(ovis) do
+        if o.nameLbl then o.nameLbl.TextStrokeTransparency = st end
+        if o.distLbl then o.distLbl.TextStrokeTransparency = st end
+    end
+    if selfBB.lbl then selfBB.lbl.TextStrokeTransparency = st end
+end
+local CONE_N = 12
+coneFolder = Instance.new("Folder")
+coneFolder.Name = tostring(math.random(1000000, 9999999))
+local coneW = {}
+for i = 1, CONE_N * 2 do
+    local w = Instance.new("WedgePart")
+    w.Anchored, w.CanCollide, w.CanQuery, w.CanTouch, w.CastShadow = true, false, false, false, false
+    w.Material = Enum.Material.Neon
+    w.Size = Vector3.new(0.05, 1, 1)
+    w.Parent = coneFolder
+    coneW[i] = w
+end
+local function mkLine(col)
+    local l = Instance.new("Part")
+    l.Anchored, l.CanCollide, l.CanQuery, l.CanTouch, l.CastShadow = true, false, false, false, false
+    l.Material = Enum.Material.Neon
+    l.Transparency = 0.15
+    l.Color = col
+    l.Size = Vector3.new(0.14, 0.14, 1)
+    l.Parent = coneFolder
+    return l
+end
+local coneLineA, coneLineB = mkLine(Color3.fromRGB(255, 255, 255)), mkLine(Color3.fromRGB(60, 255, 90))
+local function placeLine(l, origin, dir, len)
+    if dir.Magnitude < 0.01 then l.Transparency = 1 return end
+    dir = dir.Unit
+    l.Transparency = 0.15
+    l.Size = Vector3.new(0.14, 0.14, len)
+    l.CFrame = CFrame.lookAt(origin + dir * (len / 2), origin + dir * len)
+end
+local coneRP = RaycastParams.new()
+coneRP.FilterType = Enum.RaycastFilterType.Exclude
+coneRP.RespectCanCollide = true
+local function tri3(a, b, c, w1, w2)
+    local ab, ac, bc = b - a, c - a, c - b
+    local abd, acd, bcd = ab:Dot(ab), ac:Dot(ac), bc:Dot(bc)
+    if abd > acd and abd > bcd then c, a = a, c
+    elseif acd > bcd and acd > abd then a, b = b, a end
+    ab, ac, bc = b - a, c - a, c - b
+    if ac:Cross(ab).Magnitude < 1e-3 then w1.Transparency, w2.Transparency = 1, 1 return end
+    local right = ac:Cross(ab).Unit
+    local up = bc:Cross(right).Unit
+    local back = bc.Unit
+    local h = math.abs(ab:Dot(up))
+    w1.Size = Vector3.new(0.05, h, math.abs(ab:Dot(back)))
+    w1.CFrame = CFrame.fromMatrix((a + b) / 2, right, up, back)
+    w2.Size = Vector3.new(0.05, h, math.abs(ac:Dot(back)))
+    w2.CFrame = CFrame.fromMatrix((a + c) / 2, -right, up, -back)
+end
+local function groundAt(p, fy)
+    local r = workspace:Raycast(Vector3.new(p.X, fy + 4, p.Z), Vector3.new(0, -14, 0), coneRP)
+    if r and r.Normal.Y > 0.6 then return r.Position + Vector3.new(0, 0.12, 0) end
+    return Vector3.new(p.X, fy + 0.12, p.Z)
+end
+local coneC = {t = 0, ks = {}, selfK = false}
+function updateCone()
+    if S.lobby or not (S.cone.on or S.cone.line or S.cone.body) then coneFolder.Parent = nil return end
+    local now = os.clock()
+    if now - coneC.t > 0.15 then
+        coneC.t = now
+        coneC.selfK = roleOf(lp) == "killer"
+        coneC.ks = getKillers()
+        local ex = {coneFolder}
+        for _, p in ipairs(Players:GetPlayers()) do if p.Character then ex[#ex + 1] = p.Character end end
+        coneRP.FilterDescendantsInstances = ex
+    end
+    local k = coneC.ks[1]
+    if coneC.selfK or not (k and k.hrp.Parent) then coneFolder.Parent = nil return end
+    if now - (coneC.g or 0) < 0.033 and coneFolder.Parent then return end
+    coneC.g = now
+    local cl = k.char:GetAttribute("CamLook")
+    local look = (typeof(cl) == "Vector3") and cl or k.hrp.CFrame.LookVector
+    look = Vector3.new(look.X, 0, look.Z)
+    if look.Magnitude < 0.01 then
+        local lv = k.hrp.CFrame.LookVector
+        look = Vector3.new(lv.X, 0, lv.Z)
+    end
+    look = look.Unit
+    local prev = S.cone.look
+    if prev then
+        local mix = prev:Lerp(look, 0.4)
+        if mix.Magnitude > 0.05 then look = mix.Unit end
+    end
+    S.cone.look = look
+    local o = groundAt(k.hrp.Position, k.hrp.Position.Y - 3)
+    local half = math.rad(S.cone.angle / 2)
+    if S.cone.on then
+        local pts = {}
+        for i = 0, CONE_N do
+            local dir = CFrame.Angles(0, -half + 2 * half * (i / CONE_N), 0):VectorToWorldSpace(look)
+            pts[i] = groundAt(o + dir * S.cone.range, o.Y)
+        end
+        for i = 1, CONE_N do
+            local w1, w2 = coneW[i * 2 - 1], coneW[i * 2]
+            w1.Color, w2.Color = S.cone.color, S.cone.color
+            w1.Transparency, w2.Transparency = S.cone.transp, S.cone.transp
+            tri3(o, pts[i - 1], pts[i], w1, w2)
+        end
+    else
+        for i = 1, CONE_N * 2 do coneW[i].Transparency = 1 end
+    end
+    local head = k.char:FindFirstChild("Head")
+    local ho = head and head.Position or (k.hrp.Position + Vector3.new(0, 1.5, 0))
+    if S.cone.line then
+        coneLineA.Color = S.cone.lineColor
+        placeLine(coneLineA, ho, look, S.cone.lineLen)
+    else
+        coneLineA.Transparency = 1
+    end
+    if S.cone.body then
+        local lv = k.hrp.CFrame.LookVector
+        coneLineB.Color = S.cone.bodyColor
+        placeLine(coneLineB, ho - Vector3.new(0, 0.3, 0), Vector3.new(lv.X, 0, lv.Z), S.cone.lineLen)
+    else
+        coneLineB.Transparency = 1
+    end
+    coneFolder.Parent = workspace
+end
+local Check, Line, Goal, action
+local scBound, scBusy = {}, false
+local function press()
+    if getconnections then
+        local fired = false
+        for _, c in ipairs(getconnections(action.MouseButton1Down)) do
+            local f = c.Function
+            local ok, sc = pcall(function() return getfenv(f).script end)
+            if f and ok and sc and sc.Name:lower():find("skillcheck", 1, true) then
+                pcall(f); fired = true
+            end
+        end
+        if fired then return end
+    end
+    if firesignal then firesignal(action.MouseButton1Down) end
+end
+local function pickKind()
+    local m = S.sc.mode
+    if m ~= "Random" then return m == "Instant" and "Perfect" or m end -- jarum ga pernah lompat; Instant = generator muter, skill check tetap Perfect
+    return math.random() < 0.70 and "Perfect" or "Great"
+end
+local function arm()
+    if scBusy or not S.sc.enabled or not Check then return end
+    scBusy = true
+    local C, L, G = Check, Line, Goal
+    task.spawn(function()
+        task.wait()
+        local handled = G.Rotation
+        if C.Visible and S.sc.enabled then
+            local kind = pickKind()
+            local off = (kind == "Great") and (137 + math.random(-10, 10)) or (109 + math.random(-4, 4))
+            local target = handled + off
+            if kind ~= "Instant" then
+                while running and S.sc.enabled and C.Visible and G.Rotation == handled and L.Rotation < target - 10 do
+                    RS.Heartbeat:Wait()
+                end
+            end
+            if C.Visible and S.sc.enabled and G.Rotation == handled then
+                L.Rotation = target
+                pcall(press)
+            end
+        end
+        task.wait(0.12)
+        scBusy = false
+        if running and S.sc.enabled and C.Visible and G.Rotation ~= handled then arm() end
+    end)
+end
+function scUnbind()
+    for _, c in ipairs(scBound) do pcall(function() c:Disconnect() end) end
+    scBound = {}
+end
+function scBind()
+    local g = pg:FindFirstChild("SkillCheckPromptGui")
+    local c = g and g:FindFirstChild("Check")
+    local l = c and c:FindFirstChild("Line")
+    local gl = c and c:FindFirstChild("Goal")
+    local m = pg:FindFirstChild("Survivor-mob")
+    local ctl = m and m:FindFirstChild("Controls")
+    local a = ctl and ctl:FindFirstChild("action")
+    if not (c and l and gl and a) then return end
+    if c == Check and a == action then return end
+    scUnbind()
+    Check, Line, Goal, action = c, l, gl, a
+    scBusy = false
+    scBound[#scBound + 1] = Check:GetPropertyChangedSignal("Visible"):Connect(function() if Check.Visible then arm() end end)
+    scBound[#scBound + 1] = Goal:GetPropertyChangedSignal("Rotation"):Connect(function() if Check.Visible then arm() end end)
+end
+local fbOrig
+function fbSave()
+    if fbOrig then return end
+    local atm = Lighting:FindFirstChildOfClass("Atmosphere")
+    fbOrig = {
+        Brightness = Lighting.Brightness, ClockTime = Lighting.ClockTime, FogEnd = Lighting.FogEnd,
+        FogStart = Lighting.FogStart, GlobalShadows = Lighting.GlobalShadows, Ambient = Lighting.Ambient,
+        OutdoorAmbient = Lighting.OutdoorAmbient, atm = atm, Density = atm and atm.Density, Haze = atm and atm.Haze,
+    }
+end
+local fbAtm
+local FB_AMB = Color3.fromRGB(190, 190, 190)
+function fbApply()
+    local L = Lighting
+    if L.Brightness ~= S.fb.bright then L.Brightness = S.fb.bright end
+    if L.ClockTime ~= 14 then L.ClockTime = 14 end
+    if L.FogStart ~= 0 then L.FogStart = 0 end
+    if L.FogEnd ~= 1e6 then L.FogEnd = 1e6 end
+    if L.GlobalShadows then L.GlobalShadows = false end
+    if L.Ambient ~= FB_AMB then L.Ambient = FB_AMB end
+    if L.OutdoorAmbient ~= FB_AMB then L.OutdoorAmbient = FB_AMB end
+    if not (fbAtm and fbAtm.Parent) then fbAtm = L:FindFirstChildOfClass("Atmosphere") end
+    if fbAtm then
+        if fbAtm.Density ~= 0 then fbAtm.Density = 0 end
+        if fbAtm.Haze ~= 0 then fbAtm.Haze = 0 end
+    end
+end
+function fbRestore()
+    local o = fbOrig
+    if not o then return end
+    fbOrig = nil
+    pcall(function()
+        Lighting.Brightness, Lighting.ClockTime = o.Brightness, o.ClockTime
+        Lighting.FogEnd, Lighting.FogStart = o.FogEnd, o.FogStart
+        Lighting.GlobalShadows = (not S.al.shadows) and o.GlobalShadows
+        Lighting.Ambient, Lighting.OutdoorAmbient = o.Ambient, o.OutdoorAmbient
+        if o.atm and o.atm.Parent then o.atm.Density, o.atm.Haze = o.Density, o.Haze end
+    end)
+end
+local shadowOrig
+function shadowsSave()
+    if shadowOrig ~= nil then return end
+    if fbOrig then shadowOrig = fbOrig.GlobalShadows else shadowOrig = Lighting.GlobalShadows end
+end
+function shadowsRestore()
+    if shadowOrig ~= nil then
+        if not S.fb.on then Lighting.GlobalShadows = shadowOrig end
+        shadowOrig = nil
+    end
+end
+end
+local FX = {ParticleEmitter = 1, Trail = 1, Beam = 1, Smoke = 1, Fire = 1, Sparkles = 1}
+local fxOff = {}
+local function fxKill(i)
+    if FX[i.ClassName] and i.Enabled then fxOff[i] = true; i.Enabled = false end
+end
+local function particlesScan()
+    task.spawn(function()
+        local d = workspace:GetDescendants()
+        for idx, i in ipairs(d) do
+            if not running or not S.al.particles then return end
+            pcall(fxKill, i)
+            if idx % 500 == 0 then task.wait() end
+        end
+    end)
+end
+local function particlesRestore()
+    for i in pairs(fxOff) do if i.Parent then pcall(function() i.Enabled = true end) end end
+    fxOff = {}
+end
+local postSweep, postRestore, setQuality, Reg, CFG_FILE, loading, dirty, loadConfig, gui, HEAD, PADL, PADR, curSize, curRatio, isOpen, setOpen, applyLayout, tabHolder, content, selectTab, tHome, tKill, tMisc, tSet, curFps, refreshDash, tabList, setSidebar, applyTheme, sideOpen, sideLabels
+do
+local POST = {BloomEffect = 1, BlurEffect = 1, ColorCorrectionEffect = 1, DepthOfFieldEffect = 1, SunRaysEffect = 1}
+local postOff = {}
+function postSweep()
+    for _, root in ipairs({Lighting, workspace.CurrentCamera}) do
+        if root then
+            for _, e in ipairs(root:GetChildren()) do
+                if POST[e.ClassName] and e.Enabled then postOff[e] = true; e.Enabled = false end
+            end
+        end
+    end
+end
+function postRestore()
+    for e in pairs(postOff) do if e.Parent then pcall(function() e.Enabled = true end) end end
+    postOff = {}
+end
+local origQuality
+function setQuality(low)
+    pcall(function()
+        local r = settings().Rendering
+        if low then
+            origQuality = origQuality or r.QualityLevel
+            r.QualityLevel = Enum.QualityLevel.Level01
+        elseif origQuality then
+            r.QualityLevel = origQuality
+            origQuality = nil
+        end
+    end)
+end
+local F_MED, F_BOLD = Enum.Font.GothamMedium, Enum.Font.GothamBold
+local T = {
+    text = Color3.fromRGB(244, 244, 245), dim = Color3.fromRGB(128, 128, 134),
+    stroke = Color3.fromRGB(52, 52, 58), off = Color3.fromRGB(44, 44, 47), btn = Color3.fromRGB(26, 26, 28),
+    hov = Color3.fromRGB(40, 40, 44),
+    acc0 = Color3.fromRGB(255, 255, 255), acc1 = Color3.fromRGB(168, 168, 174),
+    bg0 = Color3.fromRGB(24, 24, 28), bg1 = Color3.fromRGB(10, 10, 13),
+    side0 = Color3.fromRGB(18, 18, 21), side1 = Color3.fromRGB(10, 10, 12),
+    card0 = Color3.fromRGB(34, 34, 38), card1 = Color3.fromRGB(22, 22, 25),
+    sel = Color3.fromRGB(38, 38, 41),
+}
+T.card = T.card1
+local WHITE, INK = Color3.new(1, 1, 1), Color3.fromRGB(12, 12, 12)
+T.knobOn, T.knobOff, T.knob = INK, Color3.fromRGB(170, 170, 170), WHITE
+T.pill, T.pillText = Color3.fromRGB(240, 240, 242), INK
+T.hair0, T.hair1 = Color3.fromRGB(210, 210, 220), Color3.fromRGB(70, 70, 78)
+local PALETTE = {
+    Color3.fromRGB(255, 255, 255), Color3.fromRGB(0, 255, 120), Color3.fromRGB(255, 50, 50), Color3.fromRGB(0, 170, 255),
+    Color3.fromRGB(255, 235, 0), Color3.fromRGB(170, 80, 255), Color3.fromRGB(255, 140, 0), Color3.fromRGB(255, 105, 180),
+}
+local LEFT, RIGHT, CENTER = Enum.TextXAlignment.Left, Enum.TextXAlignment.Right, Enum.TextXAlignment.Center
+-- ===== Tema (gelap/terang) + aksen custom =====
+-- CANDKEYS sengaja ga termasuk acc0/acc1 (itu warna literal putih buat track toggle, dipake di mana2 termasuk
+-- bukan konteks tema, kalo ikut disapu bakal salah kena).
+local CANDKEYS = {"text", "dim", "stroke", "off", "btn", "hov", "bg0", "bg1", "side0", "side1", "card0", "card1", "sel"}
+local EXTRAKEYS = {"acc0", "acc1", "knobOn", "knobOff", "knob", "pill", "pillText", "hair0", "hair1"}
+local DARK_T = {}
+for _, k in ipairs(CANDKEYS) do DARK_T[k] = T[k] end
+for _, k in ipairs(EXTRAKEYS) do DARK_T[k] = T[k] end
+local LIGHT_T = {
+    text = Color3.fromRGB(22, 24, 30), dim = Color3.fromRGB(110, 116, 130), stroke = Color3.fromRGB(196, 201, 212),
+    off = Color3.fromRGB(208, 212, 222), btn = Color3.fromRGB(232, 235, 242), hov = Color3.fromRGB(218, 222, 232),
+    bg0 = Color3.fromRGB(250, 251, 254), bg1 = Color3.fromRGB(236, 240, 247),
+    side0 = Color3.fromRGB(255, 255, 255), side1 = Color3.fromRGB(241, 244, 250),
+    card0 = Color3.fromRGB(255, 255, 255), card1 = Color3.fromRGB(246, 248, 252),
+    sel = Color3.fromRGB(220, 225, 236),
+    acc0 = Color3.fromRGB(20, 20, 24), acc1 = Color3.fromRGB(72, 74, 84),
+    knobOn = WHITE, knobOff = Color3.fromRGB(252, 252, 254), knob = Color3.fromRGB(20, 20, 24),
+    pill = Color3.fromRGB(20, 22, 28), pillText = WHITE,
+    hair0 = WHITE, hair1 = Color3.fromRGB(165, 172, 188),
+}
+-- level transparansi "kaca": sama buat dua tema (fadeIn nyimpen nilai awal)
+local GL = {main = 0.16, side = 0.3, card = 0.4}
+local themeReg, gradReg, themeHooks = {}, {}, {}
+local curThemeMode = "dark"
+local gradDrv
+local featIndex, sideHeads = {}, {}
+local function indexFeature(card, label, row) featIndex[#featIndex + 1] = {label = label, card = card, row = row} end
+local navOrder = 0
+local function nextNav() navOrder = navOrder + 1 return navOrder end
+local function styleHead(e, open)
+    e.l.Visible = open
+    e.h.Visible = open or not e.first
+    e.h.Size = UDim2.new(1, -12, 0, open and (e.first and 14 or 17) or 7)
+end
+local function new(class, props, parent)
+    local o = Instance.new(class)
+    for k, v in pairs(props) do
+        o[k] = v
+        if typeof(v) == "Color3" and v ~= WHITE then
+            for _, tk in ipairs(CANDKEYS) do
+                if v == T[tk] then themeReg[#themeReg + 1] = {o, k, tk} break end
+            end
+        end
+    end
+    if parent then o.Parent = parent end
+    return o
+end
+local function round(o, r) return new("UICorner", {CornerRadius = UDim.new(0, r or 8)}, o) end
+local function outline(o, c, th) return new("UIStroke", {Color = c or T.stroke, Thickness = th or 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, o) end
+local function keyFor(c, hint)
+    if hint then return hint end
+    local found
+    for _, tk in ipairs(CANDKEYS) do
+        if c == T[tk] then found = tk end
+    end
+    return found
+end
+local function unreg(o, k)
+    for i = #themeReg, 1, -1 do
+        local e = themeReg[i]
+        if e[1] == o and e[2] == k then table.remove(themeReg, i) end
+    end
+end
+-- ka/kb = nama kunci tema (biar ga ambigu pas warna dua tema kebetulan sama); ta/tb = transparansi gradient (kaca)
+local function grad(o, c0, c1, rot, ka, kb, ta, tb)
+    local g = new("UIGradient", {Color = ColorSequence.new(c0, c1), Rotation = rot or 0}, o)
+    if ta then g.Transparency = NumberSequence.new(ta, tb or ta) end
+    local k0, k1 = keyFor(c0, ka), keyFor(c1, kb)
+    if k0 or k1 then gradReg[#gradReg + 1] = {g = g, k0 = k0, k1 = k1, c0 = c0, c1 = c1, cur0 = c0, cur1 = c1} end
+    return g
+end
+local function panel(o)
+    unreg(o, "BackgroundColor3") -- warna dasar panel = WHITE (dikali gradient), jangan ikut disapu tema
+    o.BackgroundColor3 = WHITE
+    o.BackgroundTransparency = GL.card
+    grad(o, T.card0, T.card1, 90, "card0", "card1")
+    return o
+end
+local function pad(o, l, t, r, b)
+    return new("UIPadding", {PaddingLeft = UDim.new(0, l), PaddingTop = UDim.new(0, t), PaddingRight = UDim.new(0, r), PaddingBottom = UDim.new(0, b)}, o)
+end
+local function vlist(o, gap, dir)
+    return new("UIListLayout", {Padding = UDim.new(0, gap or 6), SortOrder = Enum.SortOrder.LayoutOrder,
+        FillDirection = dir or Enum.FillDirection.Vertical}, o)
+end
+local function mkLabel(parent, txt, size, color, font, align)
+    return new("TextLabel", {BackgroundTransparency = 1, Text = txt, TextSize = size or 12, TextColor3 = color or T.text,
+        Font = font or F_MED, TextXAlignment = align or LEFT}, parent)
+end
+local function tw(o, t, p, style, dir)
+    TS:Create(o, TweenInfo.new(t, style or Enum.EasingStyle.Quad, dir or Enum.EasingDirection.Out), p):Play()
+end
+local fadeIn
+do
+local origT = setmetatable({}, {__mode = "k"})
+fadeIn = function(root, dur)
+    local list = {root}
+    for _, d in ipairs(root:GetDescendants()) do list[#list + 1] = d end
+    for _, o in ipairs(list) do
+        local props
+        if o:IsA("GuiObject") then
+            props = {"BackgroundTransparency"}
+            if o:IsA("TextLabel") or o:IsA("TextButton") then props[#props + 1] = "TextTransparency" end
+            if o:IsA("ImageLabel") or o:IsA("ImageButton") then props[#props + 1] = "ImageTransparency" end
+        elseif o:IsA("UIStroke") then
+            props = {"Transparency"}
+        end
+        if props then
+            local rec = origT[o]
+            if not rec then
+                rec = {}
+                for _, k in ipairs(props) do rec[k] = o[k] end
+                origT[o] = rec
+            end
+            local goal = {}
+            for _, k in ipairs(props) do
+                if rec[k] < 1 then o[k] = 1 goal[k] = rec[k] end
+            end
+            if next(goal) then tw(o, dur or 0.16, goal) end
+        end
+    end
+end
+end
+local function hover(btn, normal, over)
+    local kn, ko = keyFor(normal), keyFor(over)
+    track(btn.MouseEnter:Connect(function() tw(btn, 0.12, {BackgroundColor3 = ko and T[ko] or over}) end))
+    track(btn.MouseLeave:Connect(function() tw(btn, 0.15, {BackgroundColor3 = kn and T[kn] or normal}) end))
+end
+local function esc(s) return (tostring(s):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")) end
+local function headshot(uid) return "rbxthumb://type=AvatarHeadShot&id=" .. uid .. "&w=150&h=150" end
+local avCache = {}
+local function setAvatar(img, uid)
+    img.Image = avCache[uid] or headshot(uid)
+    if avCache[uid] then return end
+    task.spawn(function()
+        local ok, url = pcall(function()
+            return Players:GetUserThumbnailAsync(uid, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+        end)
+        if ok and url then
+            avCache[uid] = url
+            if img.Parent then img.Image = url end
+        end
+    end)
+end
+local function mkAvatar(parent, size, uid, name)
+    local f = new("Frame", {Size = UDim2.fromOffset(size, size), BackgroundColor3 = T.btn, BorderSizePixel = 0}, parent)
+    round(f, size / 2)
+    local ch = mkLabel(f, string.upper(string.sub(name or "?", 1, 1)), math.floor(size * 0.5), T.dim, F_BOLD, CENTER)
+    ch.Size = UDim2.new(1, 0, 1, 0)
+    local img = new("ImageLabel", {Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Image = "", ZIndex = 2}, f)
+    round(img, size / 2)
+    setAvatar(img, uid)
+    return f, img
+end
+local function draggable(handle, target, onTap)
+    local dragging, moved, start, startPos = false, false, nil, nil
+    track(handle.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            dragging, moved = true, false
+            start, startPos = i.Position, target.Position
+        end
+    end))
+    track(UIS.InputChanged:Connect(function(i)
+        if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+            local d = i.Position - start
+            if d.Magnitude > 6 then moved = true end
+            if moved then
+                target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+            end
+        end
+    end))
+    track(UIS.InputEnded:Connect(function(i)
+        if dragging and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
+            dragging = false
+            if not moved and onTap then onTap() end
+        end
+    end))
+end
+local function dragBar(hit, scroll, onX)
+    local dragging = false
+    track(hit.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            scroll.ScrollingEnabled = false
+            onX(i.Position.X)
+        end
+    end))
+    track(UIS.InputChanged:Connect(function(i)
+        if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+            onX(i.Position.X)
+        end
+    end))
+    track(UIS.InputEnded:Connect(function(i)
+        if dragging and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
+            dragging = false
+            scroll.ScrollingEnabled = true
+        end
+    end))
+end
+local SHEET = assetOf(SHEET_ID, SHEET_FILE)
+local CELL = 64
+local SHEET_MAP = {home = {0, 0}, eye = {1, 0}, target = {2, 0}, sliders = {3, 0},
+    gear = {0, 1}, xmark = {1, 1}, down = {2, 1}, user = {3, 1}, blade = {0, 2}}
+local function mkIcon(parent, name, color, px)
+    local box = new("Frame", {Size = UDim2.fromOffset(16, 16), AnchorPoint = Vector2.new(0.5, 0.5),
+        BackgroundTransparency = 1}, parent)
+    if px and px ~= 16 then new("UIScale", {Scale = px / 16}, box) end
+    local cell = SHEET and SHEET_MAP[name]
+    if cell then
+        local im = new("ImageLabel", {Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Image = SHEET,
+            ImageRectSize = Vector2.new(CELL, CELL), ImageRectOffset = Vector2.new(cell[1] * CELL, cell[2] * CELL),
+            ImageColor3 = color, ScaleType = Enum.ScaleType.Stretch}, box)
+        local icon = {box = box}
+        function icon:Set(c) im.ImageColor3 = c end
+        function icon:Tween(c, t) tw(im, t or 0.18, {ImageColor3 = c}) end
+        return icon
+    end
+    local parts = {}
+    local function shape(cx, cy, w, h, rot, circle, ring)
+        local f = new("Frame", {Size = UDim2.fromOffset(w, h), Position = UDim2.fromOffset(cx, cy),
+            AnchorPoint = Vector2.new(0.5, 0.5), Rotation = rot or 0, BackgroundColor3 = color, BorderSizePixel = 0}, box)
+        if circle then new("UICorner", {CornerRadius = UDim.new(0.5, 0)}, f) end
+        if ring then
+            f.BackgroundTransparency = 1
+            local s = new("UIStroke", {Color = color, Thickness = ring, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, f)
+            parts[#parts + 1] = {s = s}
+        else
+            parts[#parts + 1] = {f = f}
+        end
+    end
+    if name == "home" then
+        shape(8, 6, 9, 9, 45)
+        shape(8, 12.5, 10, 7)
+    elseif name == "eye" then
+        shape(8, 8, 13, 7, 0, true, 1.5)
+        shape(8, 8, 4, 4, 0, true)
+    elseif name == "target" then
+        shape(8, 8, 11, 11, 0, true, 1.5)
+        shape(8, 8, 4, 4, 0, true)
+    elseif name == "sliders" then
+        shape(8, 3.5, 14, 1.6)
+        shape(8, 8, 14, 1.6)
+        shape(8, 12.5, 14, 1.6)
+        shape(10.5, 3.5, 4.5, 4.5, 0, true)
+        shape(5, 8, 4.5, 4.5, 0, true)
+        shape(11, 12.5, 4.5, 4.5, 0, true)
+    elseif name == "gear" then
+        for k = 0, 7 do
+            local a = math.rad(k * 45)
+            shape(8 + math.cos(a) * 6, 8 + math.sin(a) * 6, 3, 3.2, k * 45)
+        end
+        shape(8, 8, 8, 8, 0, true, 2)
+    elseif name == "xmark" then
+        shape(8, 8, 14, 2, 45)
+        shape(8, 8, 14, 2, -45)
+    elseif name == "down" then
+        shape(5.2, 7, 7.5, 2, 45)
+        shape(10.8, 7, 7.5, 2, -45)
+    elseif name == "user" then
+        shape(8, 4.8, 5.5, 5.5, 0, true)
+        shape(8, 12.2, 11, 5.5, 0, true)
+    elseif name == "blade" then
+        shape(10, 6, 2.2, 9, 45)
+        shape(6.8, 9.2, 7, 2, 45)
+        shape(4.6, 11.4, 2.2, 4, 45)
+    end
+    local icon = {box = box}
+    function icon:Set(c)
+        for _, p in ipairs(parts) do
+            if p.s then p.s.Color = c else p.f.BackgroundColor3 = c end
+        end
+    end
+    function icon:Tween(c, t)
+        for _, p in ipairs(parts) do
+            if p.s then tw(p.s, t or 0.18, {Color = c}) else tw(p.f, t or 0.18, {BackgroundColor3 = c}) end
+        end
+    end
+    return icon
+end
+S.ui = {theme = "dark", accentOn = false, accent = Color3.fromRGB(255, 60, 60)}
+local ACCENT_DEFAULT = S.ui.accent
+function applyTheme(mode, skipTween)
+    local nt = (mode == "light") and LIGHT_T or DARK_T
+    curThemeMode = mode
+    S.ui.theme = mode
+    for _, k in ipairs(CANDKEYS) do T[k] = nt[k] end
+    for _, k in ipairs(EXTRAKEYS) do T[k] = nt[k] end
+    T.card = T.card1
+    -- buang objek yang udah di-destroy (chip dashboard dibangun ulang terus)
+    local live = {}
+    for _, e in ipairs(themeReg) do if e[1].Parent then live[#live + 1] = e end end
+    themeReg = live
+    for _, e in ipairs(themeReg) do
+        local o, k, tk = e[1], e[2], e[3]
+        if skipTween then pcall(function() o[k] = nt[tk] end) else pcall(function() tw(o, 0.22, {[k] = nt[tk]}) end) end
+    end
+    -- gradient: TweenService ga bisa nge-tween ColorSequence (dulu gagal diam-diam di pcall), jadi di-lerp manual
+    local gl = {}
+    for _, e in ipairs(gradReg) do if e.g.Parent then gl[#gl + 1] = e end end
+    gradReg = gl
+    for _, e in ipairs(gradReg) do
+        e.f0, e.f1 = e.cur0, e.cur1
+        e.t0 = e.k0 and nt[e.k0] or e.c0
+        e.t1 = e.k1 and nt[e.k1] or e.c1
+    end
+    local function setG(a)
+        for _, e in ipairs(gradReg) do
+            local c0, c1 = e.f0:Lerp(e.t0, a), e.f1:Lerp(e.t1, a)
+            e.cur0, e.cur1 = c0, c1
+            pcall(function() e.g.Color = ColorSequence.new(c0, c1) end)
+        end
+    end
+    if gradDrv then
+        pcall(function() gradDrv.conn:Disconnect() end)
+        pcall(function() gradDrv.tween:Cancel() end)
+        pcall(function() gradDrv.nv:Destroy() end)
+        gradDrv = nil
+    end
+    if skipTween then
+        setG(1)
+    else
+        local nv = Instance.new("NumberValue")
+        local drv = {nv = nv}
+        drv.conn = nv.Changed:Connect(setG)
+        drv.tween = TS:Create(nv, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Value = 1})
+        gradDrv = drv
+        drv.tween.Completed:Connect(function(st)
+            if st == Enum.PlaybackState.Completed then setG(1) end
+            pcall(function() drv.conn:Disconnect() end)
+            pcall(function() nv:Destroy() end)
+            if gradDrv == drv then gradDrv = nil end
+        end)
+        drv.tween:Play()
+    end
+    for _, fn in ipairs(themeHooks) do pcall(fn) end
+    for _, t in ipairs(tabList) do
+        if t.subs then
+            for _, sb in ipairs(t.subs) do
+                tw(sb.btn, 0.18, {BackgroundColor3 = T.pill, TextColor3 = sb.sel and T.pillText or T.dim})
+            end
+        end
+    end
+    if selectTab and S.selTab then selectTab(S.selTab) end
+end
+Reg = {}
+CFG_FILE = "CUQY_config.json"
+loading, dirty = true, false
+local function saveConfig()
+    if not writefile then return end
+    local data = {}
+    for id, r in pairs(Reg) do data[id] = r.get() end
+    pcall(function() writefile(BASE .. CFG_FILE, HttpService:JSONEncode(data)) end)
+end
+local function touch()
+    if loading or dirty then return end
+    dirty = true
+    task.delay(1.5, function()
+        dirty = false
+        if running then saveConfig() end
+    end)
+end
+function loadConfig()
+    local p = findFile(CFG_FILE)
+    if not (p and readfile) then return end
+    local ok, data = pcall(function() return HttpService:JSONDecode(readfile(p)) end)
+    if ok and type(data) == "table" then
+        for id, v in pairs(data) do
+            if Reg[id] then pcall(Reg[id].set, v) end
+        end
+    end
+end
+do
+gui = Instance.new("ScreenGui")
+gui.Name = "CUQYScript"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 1000
+attach(gui)
+local ICON = loadLogo()
+local cam = workspace.CurrentCamera
+local vp = cam and cam.ViewportSize or Vector2.new(844, 390)
+local SB_MIN, SB_MAX = 52, 176
+local SB = SB_MIN
+sideOpen = false
+HEAD = 40
+PADL, PADR = 14, 14
+local SIZES = {Kecil = 0.7, Sedang = 0.85, Besar = 1.0, Jumbo = 1.15}
+local RATIOS = {["4:3"] = {500, 375}, ["16:10"] = {560, 350}, ["16:9"] = {600, 338}, ["21:9"] = {680, 291}}
+curSize, curRatio = "Sedang", "16:9"
+local function layoutScale()
+    local r = RATIOS[curRatio]
+    local c = workspace.CurrentCamera
+    local v = c and c.ViewportSize or Vector2.new(844, 390)
+    return math.min(SIZES[curSize], (v.X * 0.96) / r[1], (v.Y * 0.94) / r[2])
+end
+local main = new("Frame", {
+    Size = UDim2.fromOffset(RATIOS[curRatio][1], RATIOS[curRatio][2]), AnchorPoint = Vector2.new(0.5, 0.5),
+    Position = UDim2.new(0.5, 0, 0.5, 0),
+    BackgroundColor3 = WHITE, BackgroundTransparency = GL.main, BorderSizePixel = 0, Visible = false, ClipsDescendants = true, Active = true}, gui)
+round(main, 14)
+grad(main, T.bg0, T.bg1, 35, "bg0", "bg1", 0, 0.1)
+grad(outline(main, WHITE, 1), T.hair0, T.hair1, 45, "hair0", "hair1", 0.3, 0.8)
+local uiScale = new("UIScale", {Scale = layoutScale()}, main)
+isOpen = false
+function setOpen(v)
+    isOpen = v
+    if v then
+        main.Visible = true
+        uiScale.Scale = layoutScale() * 0.9
+        tw(uiScale, 0.28, {Scale = layoutScale()}, Enum.EasingStyle.Back)
+    else
+        tw(uiScale, 0.12, {Scale = layoutScale() * 0.94})
+        task.delay(0.12, function() if not isOpen and main then main.Visible = false end end)
+    end
+end
+function applyLayout()
+    local r = RATIOS[curRatio]
+    local info = TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    TS:Create(main, info, {Size = UDim2.fromOffset(r[1], r[2])}):Play()
+    TS:Create(uiScale, info, {Scale = isOpen and layoutScale() or layoutScale() * 0.94}):Play()
+end
+pcall(function()
+    track(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(applyLayout))
+end)
+-- kilau kaca di atas panel (di bawah semua isi)
+local sheen = new("Frame", {Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = WHITE, BorderSizePixel = 0}, main)
+round(sheen, 14)
+new("UIGradient", {Rotation = 90, Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.9),
+    NumberSequenceKeypoint.new(0.4, 0.97), NumberSequenceKeypoint.new(1, 1)})}, sheen)
+sideLabels = {}
+-- `side` = pembungkus (clip, lebar = SB). `sideBg` = kaca bulat yang 20px lebih lebar, jadi sudut kanannya ke-clip
+-- (ga perlu tambalan sideCover lagi, yang bikin lapisan dobel kalau transparan).
+local side = new("Frame", {Size = UDim2.new(0, SB, 1, 0), BackgroundTransparency = 1, BorderSizePixel = 0, ClipsDescendants = true}, main)
+local sideBg = new("Frame", {Size = UDim2.new(1, 20, 1, 0), BackgroundColor3 = WHITE, BackgroundTransparency = GL.side, BorderSizePixel = 0}, side)
+round(sideBg, 14)
+grad(sideBg, T.side0, T.side1, 90, "side0", "side1", 0, 0.08)
+-- garis pemisah nempel di tepi kanan sidebar -> ikut melebar/nyempit otomatis (dulu posisinya ketinggalan di x=52)
+local vdiv = new("Frame", {Size = UDim2.new(0, 1, 1, -28), Position = UDim2.new(1, -1, 0, 14), BackgroundColor3 = T.text,
+    BackgroundTransparency = 0.86, BorderSizePixel = 0}, side)
+new("UIGradient", {Rotation = 90, Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1),
+    NumberSequenceKeypoint.new(0.2, 0), NumberSequenceKeypoint.new(0.8, 0), NumberSequenceKeypoint.new(1, 1)})}, vdiv)
+local dragZone = new("Frame", {Size = UDim2.new(1, 0, 0, HEAD), BackgroundTransparency = 1, Active = true}, side)
+draggable(dragZone, main)
+-- logo tetap di kiri atas (x tetap, ga geser ke tengah pas sidebar dibuka)
+if ICON then
+    new("ImageLabel", {Size = UDim2.fromOffset(26, 26), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(SB_MIN / 2, HEAD / 2),
+        BackgroundTransparency = 1, Image = ICON, ScaleType = Enum.ScaleType.Fit}, side)
+else
+    local j = mkLabel(side, "J", 18, T.text, F_BOLD, CENTER)
+    j.Size = UDim2.fromOffset(SB_MIN, HEAD)
+end
+content = new("Frame", {Size = UDim2.new(1, -SB - 1, 1, 0), Position = UDim2.new(0, SB + 1, 0, 0), BackgroundTransparency = 1}, main)
+local sideScroll = new("ScrollingFrame", {Size = UDim2.new(1, 0, 1, -(HEAD + 2)), Position = UDim2.fromOffset(0, HEAD + 2),
+    BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2, ScrollBarImageTransparency = 0.5,
+    AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), ScrollingDirection = Enum.ScrollingDirection.Y,
+    ElasticBehavior = Enum.ElasticBehavior.Always, ScrollingEnabled = true}, side)
+new("UIListLayout", {Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder,
+    HorizontalAlignment = Enum.HorizontalAlignment.Center}, sideScroll)
+pad(sideScroll, 0, 2, 0, 8)
+-- profil Roblox (foto + username)
+local prof = new("Frame", {Size = UDim2.new(1, -12, 0, 34), BackgroundColor3 = T.btn, BackgroundTransparency = 0.4,
+    BorderSizePixel = 0, LayoutOrder = 1}, sideScroll)
+round(prof, 11)
+outline(prof, T.stroke, 1)
+local pAv = mkAvatar(prof, 26, lp.UserId, lp.DisplayName)
+pAv.AnchorPoint = Vector2.new(0, 0.5)
+pAv.Position = UDim2.new(0, 7, 0.5, 0)
+local pName = mkLabel(prof, lp.DisplayName, 12, T.text, F_BOLD)
+pName.Position = UDim2.fromOffset(40, 3); pName.Size = UDim2.new(1, -46, 0, 15)
+pName.TextTruncate = Enum.TextTruncate.AtEnd; pName.TextTransparency = 1
+local pUser = mkLabel(prof, "@" .. lp.Name, 10, T.dim, F_MED)
+pUser.Position = UDim2.fromOffset(40, 17); pUser.Size = UDim2.new(1, -46, 0, 13)
+pUser.TextTruncate = Enum.TextTruncate.AtEnd; pUser.TextTransparency = 1
+sideLabels[#sideLabels + 1] = pName
+sideLabels[#sideLabels + 1] = pUser
+tabHolder = new("Frame", {Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = 2}, sideScroll)
+new("UIListLayout", {Padding = UDim.new(0, 1), SortOrder = Enum.SortOrder.LayoutOrder,
+    HorizontalAlignment = Enum.HorizontalAlignment.Center}, tabHolder)
+-- tombol panah collapse: nempel di garis pemisah, sejajar logo (kayak referensi)
+local collapseBtn = new("TextButton", {Size = UDim2.fromOffset(20, 20), AnchorPoint = Vector2.new(0.5, 0.5),
+    Position = UDim2.new(0, SB, 0, HEAD / 2), BackgroundColor3 = T.btn, BorderSizePixel = 0, Text = "",
+    AutoButtonColor = false}, main)
+round(collapseBtn, 10)
+outline(collapseBtn, T.stroke)
+local collapseIc = mkIcon(collapseBtn, "down", T.dim, 10)
+collapseIc.box.Position = UDim2.new(0.5, 0, 0.5, 0)
+collapseIc.box.Rotation = -90
+function setSidebar(open)
+    sideOpen = open
+    SB = open and SB_MAX or SB_MIN
+    local info = Enum.EasingStyle.Quint
+    tw(side, 0.3, {Size = UDim2.new(0, SB, 1, 0)}, info)
+    tw(content, 0.3, {Size = UDim2.new(1, -SB - 1, 1, 0), Position = UDim2.new(0, SB + 1, 0, 0)}, info)
+    tw(collapseBtn, 0.3, {Position = UDim2.new(0, SB, 0, HEAD / 2)}, info)
+    collapseIc.box.Rotation = open and 90 or -90
+    for _, e in ipairs(sideHeads) do styleHead(e, open) end
+    for _, lb in ipairs(sideLabels) do tw(lb, open and 0.26 or 0.14, {TextTransparency = open and 0 or 1}) end
+    for _, o in ipairs(tabList) do
+        tw(o.ic.box, 0.3, {Position = open and UDim2.new(0, 14, 0.5, 0) or UDim2.new(0, 11, 0.5, 0)}, Enum.EasingStyle.Quint)
+    end
+end
+track(collapseBtn.MouseButton1Click:Connect(function() setSidebar(not sideOpen) end))
+
+local header = new("Frame", {Size = UDim2.new(1, 0, 0, HEAD), BackgroundTransparency = 1, Active = true}, content)
+new("Frame", {Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 1, -1), BackgroundColor3 = T.stroke, BackgroundTransparency = 0.5, BorderSizePixel = 0}, header)
+local hl = new("Frame", {Size = UDim2.new(1, -150, 1, -1), Position = UDim2.fromOffset(PADL, 0), BackgroundTransparency = 1}, header)
+new("UIListLayout", {FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 8),
+    VerticalAlignment = Enum.VerticalAlignment.Center, SortOrder = Enum.SortOrder.LayoutOrder}, hl)
+local ttl = mkLabel(hl, "CUQY PUQY REMAKE", 13, T.text, F_BOLD)
+ttl.Size = UDim2.fromOffset(0, 20); ttl.AutomaticSize = Enum.AutomaticSize.X; ttl.LayoutOrder = 1
+local chip = new("Frame", {Size = UDim2.fromOffset(0, 16), AutomaticSize = Enum.AutomaticSize.X,
+    BackgroundColor3 = T.sel, BorderSizePixel = 0, LayoutOrder = 2}, hl)
+round(chip, 8)
+pad(chip, 7, 0, 7, 0)
+local ver = mkLabel(chip, "v1 Beta", 9, T.dim, F_BOLD, CENTER)
+ver.Size = UDim2.fromOffset(0, 16); ver.AutomaticSize = Enum.AutomaticSize.X
+local closeBtn = new("TextButton", {Size = UDim2.fromOffset(24, 24), AnchorPoint = Vector2.new(1, 0.5),
+    Position = UDim2.new(1, -8, 0.5, -1), BackgroundTransparency = 1, Text = "", AutoButtonColor = false}, header)
+local closeIc = mkIcon(closeBtn, "xmark", T.dim, 12)
+closeIc.box.Position = UDim2.new(0.5, 0, 0.5, 0)
+track(closeBtn.MouseEnter:Connect(function() closeIc:Tween(T.text, 0.12) end))
+track(closeBtn.MouseLeave:Connect(function() closeIc:Tween(T.dim, 0.15) end))
+track(closeBtn.MouseButton1Click:Connect(function() setOpen(false) end))
+draggable(header, main)
+local SOCIAL = assetOf(SOCIAL_ID, SOCIAL_FILE)
+local SOC_ORDER = {"hama acog"}
+local SOC_RECT = {
+    HAMA = {6, 0, 138, 108}, HAMA = {160, 0, 102, 108},
+    HAMA = {272, 0, 102, 108}, HAMA = {374, 0, 138, 108},
+}
+local SOC_TXT = {}
+local SOC_W, SOC_H, SOC_STEP = 26, 20, 31
+local socRow = new("Frame", {Size = UDim2.fromOffset(#SOC_ORDER * SOC_STEP, 26), AnchorPoint = Vector2.new(1, 0.5),
+    Position = UDim2.new(1, -38, 0.5, -1), BackgroundTransparency = 1}, header)
+for idx, nameKey in ipairs(SOC_ORDER) do
+    local hasLink = LINKS[nameKey] ~= nil and LINKS[nameKey] ~= ""
+    local b
+    if SOCIAL then
+        local r = SOC_RECT[nameKey]
+        b = new("ImageButton", {Size = UDim2.fromOffset(SOC_W, SOC_H), Position = UDim2.fromOffset((idx - 1) * SOC_STEP, 3),
+            BackgroundTransparency = 1, Image = SOCIAL, ImageRectOffset = Vector2.new(r[1], r[2]),
+            ImageRectSize = Vector2.new(r[3], r[4]), ScaleType = Enum.ScaleType.Fit,
+            ImageColor3 = T.text, ImageTransparency = hasLink and 0.15 or 0.6, AutoButtonColor = false}, socRow)
+        if hasLink then
+            track(b.MouseEnter:Connect(function() tw(b, 0.1, {ImageTransparency = 0}) end))
+            track(b.MouseLeave:Connect(function() tw(b, 0.12, {ImageTransparency = 0.15}) end))
+        end
+    else
+        b = new("TextButton", {Size = UDim2.fromOffset(SOC_W, SOC_H), Position = UDim2.fromOffset((idx - 1) * SOC_STEP, 3),
+            BackgroundTransparency = 1, Text = SOC_TXT[nameKey], TextSize = 13, Font = F_BOLD,
+            TextColor3 = hasLink and T.text or T.dim, AutoButtonColor = false}, socRow)
+    end
+    track(b.MouseButton1Click:Connect(function()
+        if not hasLink then notify(nameKey, "lol") return end
+        local fn = setclipboard or toclipboard
+        if fn then pcall(fn, LINKS[nameKey]) notify(nameKey, "Link disalin ke clipboard")
+        else notify(nameKey, LINKS[nameKey]) end
+    end))
+end
+local fab
+if ICON then
+    fab = new("ImageButton", {Size = UDim2.fromOffset(46, 46), Position = UDim2.new(0, 10, 0.5, -23),
+        BackgroundTransparency = 1, Image = ICON, ScaleType = Enum.ScaleType.Fit, AutoButtonColor = false}, gui)
+else
+    fab = new("TextButton", {Size = UDim2.fromOffset(46, 46), Position = UDim2.new(0, 10, 0.5, -23),
+        BackgroundTransparency = 1, Text = "J", TextSize = 28, Font = F_BOLD, TextColor3 = WHITE,
+        TextStrokeTransparency = 0.4, AutoButtonColor = false}, gui)
+end
+draggable(fab, fab, function() setOpen(not isOpen) end)
+end
+do
+local notifs = {}
+local function layoutNotifs()
+    for i, n in ipairs(notifs) do
+        tw(n, 0.3, {Position = UDim2.new(0.5, 0, 0, 16 + (i - 1) * 48)}, Enum.EasingStyle.Quint)
+    end
+end
+notify = function(t, c)
+    local f = new("Frame", {Size = UDim2.fromOffset(240, 42), AnchorPoint = Vector2.new(0.5, 0),
+        Position = UDim2.new(0.5, 0, 0, -56), BackgroundColor3 = T.card, BorderSizePixel = 0}, gui)
+    round(f, 12)
+    panel(f)
+    outline(f, T.stroke, 1)
+    local a = mkLabel(f, t, 12, T.text, F_BOLD)
+    a.Position = UDim2.fromOffset(14, 5); a.Size = UDim2.new(1, -28, 0, 16)
+    local b = mkLabel(f, c or "", 11, T.dim)
+    b.Position = UDim2.fromOffset(14, 22); b.Size = UDim2.new(1, -28, 0, 14)
+    b.TextTruncate = Enum.TextTruncate.AtEnd
+    notifs[#notifs + 1] = f
+    layoutNotifs()
+    task.delay(2.3, function()
+        local idx = table.find(notifs, f)
+        if idx then table.remove(notifs, idx) end
+        if f.Parent then tw(f, 0.25, {Position = UDim2.new(0.5, 0, 0, -56)}, Enum.EasingStyle.Quint, Enum.EasingDirection.In) end
+        layoutNotifs()
+        task.wait(0.3)
+        pcall(function() f:Destroy() end)
+    end)
+end
+end
+local Tab, Card = {}, {}
+Tab.__index = Tab
+Card.__index = Card
+tabList = {}
+S.tabList = tabList
+function selectTab(t)
+    S.selTab = t
+    local accentC = S.ui.accentOn and S.ui.accent or T.text
+    for _, o in ipairs(tabList) do
+        local sel = (o == t)
+        o.sel = sel
+        if sel and not o.page.Visible then
+            o.page.Position = UDim2.fromOffset(0, HEAD + 10)
+            o.page.Visible = true
+            tw(o.page, 0.3, {Position = UDim2.fromOffset(0, HEAD)}, Enum.EasingStyle.Quint)
+        elseif not sel then
+            o.page.Visible = false
+        end
+        tw(o.btn, 0.18, {BackgroundTransparency = sel and 0.1 or 1})
+        o.ic:Tween(sel and accentC or T.dim, 0.18)
+        tw(o.bar, 0.24, {
+            BackgroundColor3 = accentC,
+            BackgroundTransparency = sel and 0 or 1,
+            Size = sel and UDim2.fromOffset(3, 18) or UDim2.fromOffset(3, 6),
+            Position = sel and UDim2.new(0, -6, 0.5, -9) or UDim2.new(0, -6, 0.5, -3),
+        }, Enum.EasingStyle.Quint)
+    end
+end
+local function addTab(name, iconKey, single)
+    local btn = new("TextButton", {Size = UDim2.new(1, -12, 0, 27), BackgroundColor3 = T.sel, BackgroundTransparency = 1,
+        Text = "", AutoButtonColor = false, LayoutOrder = nextNav(), ClipsDescendants = true}, tabHolder)
+    round(btn, 11)
+    local ic = mkIcon(btn, iconKey, T.dim, 18)
+    ic.box.AnchorPoint = Vector2.new(0, 0.5)
+    ic.box.Position = sideOpen and UDim2.new(0, 14, 0.5, 0) or UDim2.new(0, 11, 0.5, 0)
+    local lb2 = mkLabel(btn, name, 12, T.dim, F_MED)
+    lb2.Position = UDim2.new(0, 42, 0.5, -7)
+    lb2.Size = UDim2.new(1, -50, 0, 14)
+    lb2.TextTransparency = 1
+    lb2.TextTruncate = Enum.TextTruncate.AtEnd
+    sideLabels[#sideLabels + 1] = lb2
+    local bar = new("Frame", {Size = UDim2.fromOffset(3, 6), Position = UDim2.new(0, -6, 0.5, -3),
+        BackgroundColor3 = WHITE, BackgroundTransparency = 1, BorderSizePixel = 0}, btn)
+    round(bar, 2)
+    local page = new("Frame", {Size = UDim2.new(1, 0, 1, -HEAD), Position = UDim2.fromOffset(0, HEAD),
+        BackgroundTransparency = 1, Visible = false}, content)
+    local pIc = mkIcon(page, iconKey, T.text, 16)
+    pIc.box.Position = UDim2.fromOffset(PADL + 8, 17)
+    local pLb = mkLabel(page, name, 14, T.text, F_BOLD)
+    pLb.Position = UDim2.fromOffset(PADL + 24, 2); pLb.Size = UDim2.new(1, -PADL - 24, 0, 30)
+    local scroll = new("ScrollingFrame", {Size = UDim2.new(1, 0, 1, -34), Position = UDim2.fromOffset(0, 34),
+        BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2, ScrollBarImageColor3 = Color3.fromRGB(70, 70, 74),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new()}, page)
+    pad(scroll, 0, 2, 0, 14)
+    -- lebar & posisi eksplisit: kiri/kanan sama-sama PADL/PADR (dulu UIPadding kiri bikin kolom kanan kepotong)
+    local cols = new("Frame", {Size = UDim2.new(1, -(PADL + PADR), 0, 0), Position = UDim2.fromOffset(PADL, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1}, scroll)
+    local colList = {}
+    if single then
+        vlist(cols, 0)
+        local c1 = new("Frame", {Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1}, cols)
+        vlist(c1, 8)
+        colList = {c1}
+    else
+        vlist(cols, 8, Enum.FillDirection.Horizontal)
+        local c1 = new("Frame", {Size = UDim2.new(0.5, -4, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = 1}, cols)
+        vlist(c1, 10)
+        local c2 = new("Frame", {Size = UDim2.new(0.5, -4, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = 2}, cols)
+        vlist(c2, 10)
+        colList = {c1, c2}
+    end
+    local t = setmetatable({name = name, btn = btn, ic = ic, lb2 = lb2, bar = bar, page = page, scroll = scroll,
+        cols = colList, nextCol = 1, load = {0, 0}}, Tab)
+    tabList[#tabList + 1] = t
+    track(btn.MouseButton1Click:Connect(function() selectTab(t) end))
+    track(btn.MouseEnter:Connect(function() if not t.sel then tw(btn, 0.12, {BackgroundTransparency = 0.6}) end end))
+    track(btn.MouseLeave:Connect(function() if not t.sel then tw(btn, 0.15, {BackgroundTransparency = 1}) end end))
+    return t
+end
+local function sectionLabel(parent, text, order)
+    local l = mkLabel(parent, string.upper(text), 10, T.dim, F_BOLD)
+    l.Size = UDim2.new(1, 0, 0, 14)
+    l.LayoutOrder = order or 1
+    l.TextTruncate = Enum.TextTruncate.AtEnd
+    new("UIPadding", {PaddingLeft = UDim.new(0, 4)}, l)
+    return l
+end
+function Tab:Group(titleText, col)
+    -- grup diarahin ke sub-tab lewat self.route[judul]; kolom dipilih otomatis (yang paling sepi), argumen `col` diabaikan
+    local rt = self.route and (self.route[titleText] or self.route.default)
+    if rt then return rt:Group(titleText, col) end
+    self.load = self.load or {0, 0}
+    if #self.cols == 1 then col = 1 else col = (self.load[1] <= self.load[2]) and 1 or 2 end
+    self.load[col] = self.load[col] + 1.5
+    local holder = new("Frame", {Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+        BackgroundTransparency = 1}, self.cols[col])
+    vlist(holder, 7)
+    sectionLabel(holder, titleText, 1)
+    local card = new("Frame", {Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+        BackgroundColor3 = T.card, BorderSizePixel = 0, LayoutOrder = 2}, holder)
+    round(card, 12)
+    panel(card)
+    outline(card)
+    pad(card, 12, 12, 12, 12)
+    vlist(card, 9)
+    return setmetatable({body = card, tab = self, order = 0, col = col, title = titleText}, Card)
+end
+function Tab:SelectSub(sub)
+    for _, o in ipairs(self.subs) do
+        local sel = (o == sub)
+        o.sel = sel
+        if sel and not o.frame.Visible then
+            o.frame.Position = UDim2.fromOffset(PADL, 10)
+            o.frame.Visible = true
+            tw(o.frame, 0.28, {Position = UDim2.fromOffset(PADL, 0)}, Enum.EasingStyle.Quint)
+        elseif not sel then
+            o.frame.Visible = false
+        end
+        tw(o.btn, 0.18, {BackgroundTransparency = sel and 0 or 1, BackgroundColor3 = T.pill, TextColor3 = sel and T.pillText or T.dim})
+    end
+    self.scroll.CanvasPosition = Vector2.new(0, 0)
+end
+function Tab:Sub(name)
+    if not self.subs then
+        self.subs = {}
+        self.cols[1].Parent.Visible = false
+        self.strip = new("Frame", {Size = UDim2.new(1, -PADL, 0, 26), Position = UDim2.fromOffset(PADL, 34), BackgroundTransparency = 1}, self.page)
+        vlist(self.strip, 6, Enum.FillDirection.Horizontal)
+        self.scroll.Position = UDim2.fromOffset(0, 66)
+        self.scroll.Size = UDim2.new(1, 0, 1, -66)
+    end
+    local frame = new("Frame", {Size = UDim2.new(1, -(PADL + PADR), 0, 0), Position = UDim2.fromOffset(PADL, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Visible = false}, self.scroll)
+    vlist(frame, 8, Enum.FillDirection.Horizontal)
+    local c1 = new("Frame", {Size = UDim2.new(0.5, -4, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = 1}, frame)
+    vlist(c1, 10)
+    local c2 = new("Frame", {Size = UDim2.new(0.5, -4, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = 2}, frame)
+    vlist(c2, 10)
+    local btn = new("TextButton", {Size = UDim2.fromOffset(#name * 7 + 24, 24), BackgroundColor3 = T.pill, BackgroundTransparency = 1,
+        Text = name, TextSize = 12, Font = F_BOLD, TextColor3 = T.dim, AutoButtonColor = false, LayoutOrder = #self.subs + 1}, self.strip)
+    round(btn, 12)
+    local sub = setmetatable({name = name, parentTab = self, cols = {c1, c2}, nextCol = 1, load = {0, 0}, frame = frame, btn = btn, scroll = self.scroll}, Tab)
+    self.subs[#self.subs + 1] = sub
+    local owner = self
+    track(btn.MouseButton1Click:Connect(function() owner:SelectSub(sub) end))
+    track(btn.MouseEnter:Connect(function() if not sub.sel then tw(btn, 0.12, {BackgroundTransparency = 0.9}) end end))
+    track(btn.MouseLeave:Connect(function() if not sub.sel then tw(btn, 0.15, {BackgroundTransparency = 1}) end end))
+    if #self.subs == 1 then self:SelectSub(sub) end
+    return sub
+end
+function Card:nextOrder()
+    local t = self.tab
+    if t and t.load and self.col then t.load[self.col] = t.load[self.col] + 1 end
+    self.order = self.order + 2
+    return self.order
+end
+function Card:Toggle(id, txt, default, cb, color)
+    local o = self:nextOrder()
+    local row = new("Frame", {Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1, LayoutOrder = o}, self.body)
+    indexFeature(self, txt, row)
+    local lb = mkLabel(row, txt, 12, T.text)
+    lb.Size = UDim2.new(1, color and -78 or -50, 1, 0)
+    lb.TextTruncate = Enum.TextTruncate.AtEnd
+    local state = default
+    local sw = new("Frame", {Size = UDim2.fromOffset(38, 22), Position = UDim2.new(1, -38, 0.5, -11),
+        BackgroundColor3 = WHITE, BorderSizePixel = 0}, row)
+    round(sw, 11)
+    local swg = grad(sw, T.acc0, T.acc1, 0, "acc0", "acc1")
+    local knob = new("Frame", {Size = UDim2.fromOffset(16, 16),
+        Position = state and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8),
+        BackgroundColor3 = WHITE, BorderSizePixel = 0}, sw)
+    round(knob, 8)
+    local function paint()
+        sw.BackgroundColor3 = state and WHITE or T.off
+        swg.Enabled = state
+        knob.BackgroundColor3 = state and T.knobOn or T.knobOff
+    end
+    paint()
+    themeHooks[#themeHooks + 1] = paint
+    local hit = new("TextButton", {Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "", ZIndex = 2}, row)
+    local function set(v, silent)
+        state = v and true or false
+        swg.Enabled = state
+        tw(sw, 0.22, {BackgroundColor3 = state and WHITE or T.off}, Enum.EasingStyle.Quint)
+        tw(knob, 0.22, {
+            Position = state and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8),
+            BackgroundColor3 = state and T.knobOn or T.knobOff,
+        }, Enum.EasingStyle.Quint)
+        if not silent then cb(state) touch() end
+    end
+    track(hit.MouseButton1Click:Connect(function() set(not state) end))
+    Reg[id] = {get = function() return state end, set = function(v) set(v) end}
+    if color then
+        local col = color.default
+        local dot = new("TextButton", {Size = UDim2.fromOffset(16, 16), Position = UDim2.new(1, -64, 0.5, -8),
+            BackgroundColor3 = col, Text = "", ZIndex = 3, AutoButtonColor = false}, row)
+        round(dot, 8)
+        outline(dot, Color3.fromRGB(110, 110, 120))
+        local pop = new("Frame", {Size = UDim2.new(1, 0, 0, 54), BackgroundColor3 = T.btn, Visible = false,
+            BorderSizePixel = 0, LayoutOrder = o + 1}, self.body)
+        round(pop, 8)
+        local function setColor(c, silent)
+            col = c
+            dot.BackgroundColor3 = c
+            if not silent then color.cb(c) touch() end
+        end
+        for i, pc in ipairs(PALETTE) do
+            local s = new("TextButton", {Size = UDim2.fromOffset(18, 18), Position = UDim2.fromOffset(6 + (i - 1) * 22, 6),
+                BackgroundColor3 = pc, Text = "", AutoButtonColor = false}, pop)
+            round(s, 9)
+            track(s.MouseButton1Click:Connect(function() setColor(pc) end))
+        end
+        local hue = new("Frame", {Size = UDim2.new(1, -12, 0, 14), Position = UDim2.fromOffset(6, 32),
+            BackgroundColor3 = WHITE, BorderSizePixel = 0}, pop)
+        round(hue, 7)
+        new("UIGradient", {Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromHSV(0, 1, 1)), ColorSequenceKeypoint.new(0.17, Color3.fromHSV(0.17, 1, 1)),
+            ColorSequenceKeypoint.new(0.33, Color3.fromHSV(0.33, 1, 1)), ColorSequenceKeypoint.new(0.5, Color3.fromHSV(0.5, 1, 1)),
+            ColorSequenceKeypoint.new(0.67, Color3.fromHSV(0.67, 1, 1)), ColorSequenceKeypoint.new(0.83, Color3.fromHSV(0.83, 1, 1)),
+            ColorSequenceKeypoint.new(1, Color3.fromHSV(1, 1, 1))})}, hue)
+        local hueHit = new("TextButton", {Size = UDim2.new(1, 0, 0, 26), Position = UDim2.new(0, 0, 0.5, -13),
+            BackgroundTransparency = 1, Text = "", ZIndex = 2}, hue)
+        dragBar(hueHit, self.tab.scroll, function(x)
+            local p = math.clamp((x - hue.AbsolutePosition.X) / hue.AbsoluteSize.X, 0, 1)
+            setColor(Color3.fromHSV(p, 1, 1))
+        end)
+        track(dot.MouseButton1Click:Connect(function()
+            pop.Visible = not pop.Visible
+            if pop.Visible then fadeIn(pop, 0.18) end
+        end))
+        Reg[color.id] = {
+            get = function() return {math.floor(col.R * 255 + 0.5), math.floor(col.G * 255 + 0.5), math.floor(col.B * 255 + 0.5)} end,
+            set = function(v) if type(v) == "table" and #v == 3 then setColor(Color3.fromRGB(v[1], v[2], v[3])) end end,
+        }
+    end
+end
+function Card:Slider(id, txt, min, max, default, step, cb, suffix)
+    local row = new("Frame", {Size = UDim2.new(1, 0, 0, 40), BackgroundTransparency = 1, LayoutOrder = self:nextOrder()}, self.body)
+    indexFeature(self, txt, row)
+    local lb = mkLabel(row, txt, 12, T.text)
+    lb.Size = UDim2.new(1, -64, 0, 16)
+    lb.TextTruncate = Enum.TextTruncate.AtEnd
+    local val = mkLabel(row, "", 12, T.dim, F_MED, RIGHT)
+    val.Size = UDim2.fromOffset(60, 16); val.Position = UDim2.new(1, -60, 0, 0)
+    local bar = new("Frame", {Size = UDim2.new(1, 0, 0, 4), Position = UDim2.fromOffset(0, 29), BackgroundColor3 = T.off, BorderSizePixel = 0}, row)
+    round(bar, 2)
+    local fill = new("Frame", {Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = WHITE, BorderSizePixel = 0}, bar)
+    round(fill, 2)
+    grad(fill, T.acc0, T.acc1, 0, "acc0", "acc1")
+    local knob = new("Frame", {Size = UDim2.fromOffset(14, 14), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 0, 0.5, 0),
+        BackgroundColor3 = WHITE, BorderSizePixel = 0}, bar)
+    new("UICorner", {CornerRadius = UDim.new(0.5, 0)}, knob)
+    themeHooks[#themeHooks + 1] = function() knob.BackgroundColor3 = T.knob end
+    local hit = new("TextButton", {Size = UDim2.new(1, 0, 0, 26), Position = UDim2.fromOffset(0, 16), BackgroundTransparency = 1, Text = "", ZIndex = 2}, row)
+    local value = default
+    local function render(instant)
+        local p = (value - min) / (max - min)
+        if instant then
+            fill.Size = UDim2.new(p, 0, 1, 0)
+            knob.Position = UDim2.new(p, 0, 0.5, 0)
+        else
+            tw(fill, 0.09, {Size = UDim2.new(p, 0, 1, 0)})
+            tw(knob, 0.09, {Position = UDim2.new(p, 0, 0.5, 0)})
+        end
+        val.Text = tostring(value) .. (suffix or "")
+    end
+    local function set(v, silent)
+        v = math.clamp(min + math.floor((v - min) / step + 0.5) * step, min, max)
+        if v == value and not silent then return end
+        value = v
+        render()
+        if not silent then cb(v) touch() end
+    end
+    render(true)
+    dragBar(hit, self.tab.scroll, function(x)
+        local p = math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+        set(min + p * (max - min))
+    end)
+    track(hit.MouseEnter:Connect(function() tw(knob, 0.12, {Size = UDim2.fromOffset(18, 18)}, Enum.EasingStyle.Quint) end))
+    track(hit.MouseLeave:Connect(function() tw(knob, 0.16, {Size = UDim2.fromOffset(14, 14)}, Enum.EasingStyle.Quint) end))
+    Reg[id] = {get = function() return value end, set = function(v) if type(v) == "number" then set(v) end end}
+end
+function Card:Dropdown(id, txt, values, default, cb)
+    local o = self:nextOrder()
+    local row = new("TextButton", {Size = UDim2.new(1, 0, 0, 32), BackgroundColor3 = T.btn, Text = "",
+        AutoButtonColor = false, LayoutOrder = o}, self.body)
+    round(row, 9)
+    indexFeature(self, txt, row)
+    hover(row, T.btn, T.off)
+    local lb = mkLabel(row, txt, 12, T.dim)
+    lb.Position = UDim2.fromOffset(10, 0); lb.Size = UDim2.new(0.4, -10, 1, 0)
+    local cur = mkLabel(row, default, 12, T.text, F_BOLD, RIGHT)
+    cur.Size = UDim2.new(0.6, -28, 1, 0); cur.Position = UDim2.new(0.4, 0, 0, 0)
+    cur.TextTruncate = Enum.TextTruncate.AtEnd
+    lb.TextTruncate = Enum.TextTruncate.AtEnd
+    local arrow = mkIcon(row, "down", T.dim, 9)
+    arrow.box.Position = UDim2.new(1, -14, 0.5, 0)
+    local lst = new("Frame", {Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = T.btn,
+        Visible = false, BorderSizePixel = 0, LayoutOrder = o + 1}, self.body)
+    round(lst, 9)
+    pad(lst, 4, 4, 4, 4)
+    vlist(lst, 2)
+    local value = default
+    local function set(v, silent)
+        value = v
+        cur.Text = v
+        lst.Visible = false
+        tw(arrow.box, 0.15, {Rotation = 0})
+        if not silent then cb(v) touch() end
+    end
+    for _, v in ipairs(values) do
+        local b = new("TextButton", {Size = UDim2.new(1, 0, 0, 24), BackgroundTransparency = 1, Text = v, TextColor3 = T.text,
+            Font = F_MED, TextSize = 12, AutoButtonColor = false}, lst)
+        round(b, 7)
+        track(b.MouseEnter:Connect(function() tw(b, 0.1, {BackgroundTransparency = 0.88, BackgroundColor3 = T.text}) end))
+        track(b.MouseLeave:Connect(function() tw(b, 0.12, {BackgroundTransparency = 1}) end))
+        track(b.MouseButton1Click:Connect(function() set(v) end))
+    end
+    track(row.MouseButton1Click:Connect(function()
+        lst.Visible = not lst.Visible
+        tw(arrow.box, 0.2, {Rotation = lst.Visible and 180 or 0}, Enum.EasingStyle.Quint)
+        if lst.Visible then fadeIn(lst, 0.2) end
+    end))
+    Reg[id] = {get = function() return value end, set = function(v) if table.find(values, v) then set(v) end end}
+end
+function Card:Button(txt, cb)
+    local b = new("TextButton", {Size = UDim2.new(1, 0, 0, 32), BackgroundColor3 = T.btn, Text = txt, TextColor3 = T.text,
+        Font = F_MED, TextSize = 12, AutoButtonColor = false, LayoutOrder = self:nextOrder()}, self.body)
+    round(b, 9)
+    outline(b, T.stroke, 1)
+    indexFeature(self, txt, b)
+    b.TextScaled = true -- teks ngecilin sendiri biar muat di layar sempit (4:3)
+    new("UITextSizeConstraint", {MaxTextSize = 12, MinTextSize = 8}, b)
+    pad(b, 8, 0, 8, 0)
+    hover(b, T.btn, T.hov)
+    track(b.MouseButton1Down:Connect(function() tw(b, 0.08, {BackgroundColor3 = T.off}) end))
+    track(b.MouseButton1Up:Connect(function() tw(b, 0.14, {BackgroundColor3 = T.hov}) end))
+    track(b.MouseButton1Click:Connect(function() cb() end))
+end
+function Card:Label(txt)
+    local l = mkLabel(self.body, txt, 11, T.dim)
+    l.Size = UDim2.new(1, 0, 0, 0)
+    l.AutomaticSize = Enum.AutomaticSize.Y
+    l.TextWrapped = true
+    l.TextYAlignment = Enum.TextYAlignment.Top
+    l.LayoutOrder = self:nextOrder()
+    return l
+end
+local function sideHeader(text, first)
+    local h = new("Frame", {Size = UDim2.new(1, -12, 0, first and 14 or 17), BackgroundTransparency = 1, LayoutOrder = nextNav()}, tabHolder)
+    if not first then
+        new("Frame", {Size = UDim2.new(1, -4, 0, 1), Position = UDim2.fromOffset(2, 1), BackgroundColor3 = T.stroke,
+            BackgroundTransparency = 0.4, BorderSizePixel = 0}, h)
+    end
+    local l = mkLabel(h, string.upper(text), 9, T.dim, F_BOLD, LEFT)
+    l.Size = UDim2.new(1, -8, 0, 12)
+    l.Position = UDim2.fromOffset(8, first and 1 or 4)
+    local e = {h = h, l = l, first = first}
+    sideHeads[#sideHeads + 1] = e
+    styleHead(e, sideOpen)
+    return h
+end
+sideHeader("Menu", true)
+tHome = addTab("Dashboard", "home", true)
+local tSurv = addTab("Survivor", "user")
+tKill = addTab("Killer", "blade")
+sideHeader("Tools")
+local tESP = addTab("ESP", "eye")
+tMisc = addTab("Misc", "sliders")
+sideHeader("General")
+tSet = addTab("Settings", "gear")
+do
+    local sA, sC, sM = tSurv:Sub("Auto"), tSurv:Sub("Combat"), tSurv:Sub("Gerak")
+    tSurv.route = {
+        ["Auto skill check"] = sA, ["Auto Play (survivor)"] = sA,
+        ["Auto parry (Dagger)"] = sC, ["Silent aim (Twist of Fate)"] = sC, ["Pistol kalibrasi (lanjutan)"] = sC,
+        ["Movement"] = sM, default = sA,
+    }
+    local kV, kC, kI = tKill:Sub("Veil"), tKill:Sub("Combat"), tKill:Sub("Info")
+    tKill.route = {
+        ["Silent Veil (tombak)"] = kV, ["Veil lock"] = kV, ["Veil kalibrasi (lanjutan)"] = kV,
+        ["Killer extras"] = kC,
+        ["Prediksi killer berikutnya"] = kI, default = kC,
+    }
+    local mV, mP, mF = tMisc:Sub("View"), tMisc:Sub("Performa"), tMisc:Sub("Fun")
+    tMisc.route = {
+        ["View"] = mV, ["Fullbright"] = mV, ["Crosshair custom"] = mV,
+        ["Anti lag: efek"] = mP, ["Anti lag: map"] = mP,
+        ["Fun menu"] = mF, ["Speed boost"] = mF,
+        default = mV,
+    }
+end
+do
+local homeCol = tHome.cols[1]
+local selectedUid = lp.UserId
+curFps = 0
+local chipSig = ""
+local avatarTag = {}
+local wel = new("Frame", {Size = UDim2.new(1, 0, 0, 64), BackgroundColor3 = T.card, BorderSizePixel = 0, LayoutOrder = 1}, homeCol)
+round(wel, 12)
+panel(wel)
+outline(wel)
+local wTitle = mkLabel(wel, ("Welcome back, %s!"):format(lp.DisplayName), 15, T.text, F_BOLD)
+wTitle.Position = UDim2.fromOffset(12, 12); wTitle.Size = UDim2.new(1, -78, 0, 18)
+wTitle.TextTruncate = Enum.TextTruncate.AtEnd
+local wSub = mkLabel(wel, "", 11, T.dim)
+wSub.Position = UDim2.fromOffset(12, 34); wSub.Size = UDim2.new(1, -78, 0, 16)
+wSub.TextTruncate = Enum.TextTruncate.AtEnd
+local ring = new("Frame", {Size = UDim2.fromOffset(44, 44), AnchorPoint = Vector2.new(1, 0.5),
+    Position = UDim2.new(1, -12, 0.5, 0), BackgroundTransparency = 1}, wel)
+round(ring, 22)
+outline(ring, T.text, 1.5)
+local wAvF = mkAvatar(ring, 36, lp.UserId, lp.DisplayName)
+wAvF.Position = UDim2.fromOffset(4, 4)
+sectionLabel(homeCol, "Player statistics", 2)
+local chipScroll = new("ScrollingFrame", {Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1, BorderSizePixel = 0,
+    ScrollBarThickness = 0, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.X,
+    ScrollingDirection = Enum.ScrollingDirection.X, LayoutOrder = 3}, homeCol)
+vlist(chipScroll, 6, Enum.FillDirection.Horizontal)
+local det = new("Frame", {Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = T.card,
+    BorderSizePixel = 0, LayoutOrder = 4}, homeCol)
+round(det, 12)
+panel(det)
+outline(det)
+pad(det, 12, 10, 12, 12)
+vlist(det, 8)
+local dh = new("Frame", {Size = UDim2.new(1, 0, 0, 24), BackgroundTransparency = 1, LayoutOrder = 1}, det)
+local dAvF, dAva = mkAvatar(dh, 22, lp.UserId, lp.DisplayName)
+dAvF.Position = UDim2.fromOffset(0, 1)
+local dName = mkLabel(dh, "", 12, T.text, F_BOLD)
+dName.Position = UDim2.fromOffset(30, 0); dName.Size = UDim2.new(1, -30, 1, 0)
+dName.TextTruncate = Enum.TextTruncate.AtEnd
+new("Frame", {Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = T.stroke, BorderSizePixel = 0, LayoutOrder = 2}, det)
+local function statGrid(parent, order, rows)
+    local g = new("Frame", {Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1,
+        LayoutOrder = order}, parent)
+    new("UIListLayout", {FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 8),
+        SortOrder = Enum.SortOrder.LayoutOrder}, g)
+    local out = {}
+    for ci = 1, 2 do
+        local c = new("Frame", {Size = UDim2.new(0.5, -4, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+            BackgroundTransparency = 1, LayoutOrder = ci}, g)
+        vlist(c, 5)
+        out[ci] = {}
+        for r = 1, rows do
+            local l = new("TextLabel", {Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1, Text = "", TextSize = 12,
+                Font = F_MED, TextColor3 = T.text, TextXAlignment = LEFT, RichText = true, LayoutOrder = r}, c)
+            l.TextTruncate = Enum.TextTruncate.AtEnd
+            out[ci][r] = l
+        end
+    end
+    return out
+end
+local function setStat(l, name, value, color)
+    l.Text = ('<font color="#%s">%s:</font> <font color="#%s"><b>%s</b></font>'):format(
+        T.dim:ToHex(), esc(name), (color or T.text):ToHex(), esc(value))
+end
+local dGrid = statGrid(det, 3, 6)
+local STAT_ORDER = {"Level", "EXP", "Screws", "Gears", "KillerChance", "Ornaments", "PassExp", "PassClaimed"}
+local function fmt(v)
+    if type(v) ~= "number" then return tostring(v) end
+    local s = ("%.0f"):format(math.floor(math.abs(v))):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+    return v < 0 and ("-" .. s) or s
+end
+local function collectStats(plr)
+    local list, seen = {}, {}
+    local function add(n, v)
+        if #list >= 6 or seen[n] then return end
+        seen[n] = true
+        list[#list + 1] = {n, fmt(v)}
+    end
+    for _, k in ipairs(STAT_ORDER) do
+        local v = plr:GetAttribute(k)
+        if v ~= nil then add(k, v) end
+    end
+    local ls = plr:FindFirstChild("leaderstats")
+    if ls then
+        for _, v in ipairs(ls:GetChildren()) do
+            if v:IsA("ValueBase") then add(v.Name, v.Value) end
+        end
+    end
+    return list
+end
+sectionLabel(homeCol, "Round info", 5)
+local rc = new("Frame", {Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = T.card,
+    BorderSizePixel = 0, LayoutOrder = 6}, homeCol)
+round(rc, 12)
+panel(rc)
+outline(rc)
+pad(rc, 12, 10, 12, 10)
+local rGrid = statGrid(rc, 1, 3)
+local function cnt(k) local n = 0 for _ in pairs(found[k]) do n = n + 1 end return n end
+local function rebuildChips(list)
+    for _, c in ipairs(chipScroll:GetChildren()) do
+        if c:IsA("GuiButton") then c:Destroy() end
+    end
+    for i, plr in ipairs(list) do
+        local b = new("TextButton", {Size = UDim2.fromOffset(0, 28), AutomaticSize = Enum.AutomaticSize.X,
+            BackgroundColor3 = T.sel, BackgroundTransparency = (plr.UserId == selectedUid) and 0 or 1,
+            Text = "", AutoButtonColor = false, LayoutOrder = i}, chipScroll)
+        round(b, 14)
+        pad(b, 5, 0, 10, 0)
+        new("UIListLayout", {FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6),
+            VerticalAlignment = Enum.VerticalAlignment.Center, SortOrder = Enum.SortOrder.LayoutOrder}, b)
+        local av = mkAvatar(b, 20, plr.UserId, plr.DisplayName)
+        av.LayoutOrder = 1
+        local nl = new("TextLabel", {Size = UDim2.fromOffset(0, 28), AutomaticSize = Enum.AutomaticSize.X, BackgroundTransparency = 1,
+            Text = plr.DisplayName, TextSize = 11, Font = F_MED, TextColor3 = T.text, LayoutOrder = 2}, b)
+        track(b.MouseButton1Click:Connect(function()
+            selectedUid = plr.UserId
+            chipSig = ""
+            pcall(function() getgenv().CUQYHub.Refresh() end)
+        end))
+    end
+end
+function refreshDash()
+    local players = Players:GetPlayers()
+    table.sort(players, function(a, b)
+        if a == b then return false end
+        if a == lp then return true end
+        if b == lp then return false end
+        return a.Name:lower() < b.Name:lower()
+    end)
+    local ping = 0
+    pcall(function() ping = math.floor(lp:GetNetworkPing() * 1000 + 0.5) end)
+    wSub.Text = ("Executor: %s | Players: %d | FPS: %d | Ping: %dms"):format(EXEC, #players, curFps, ping)
+    local ids = {}
+    for _, p in ipairs(players) do ids[#ids + 1] = p.UserId end
+    local sig = table.concat(ids, ",") .. "|" .. selectedUid
+    if sig ~= chipSig then
+        chipSig = sig
+        rebuildChips(players)
+    end
+    local plr = Players:GetPlayerByUserId(selectedUid)
+    if not plr then selectedUid = lp.UserId; plr = lp end
+    if avatarTag.uid ~= plr.UserId then
+        avatarTag.uid = plr.UserId
+        setAvatar(dAva, plr.UserId)
+        local ch = dAvF:FindFirstChildOfClass("TextLabel")
+        if ch then ch.Text = string.upper(string.sub(plr.DisplayName, 1, 1)) end
+    end
+    dName.Text = ("%s (@%s)"):format(plr.DisplayName, plr.Name)
+    local char = plr.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local lhrp = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+    local role = roleOf(plr)
+    local sKey = role
+    if role == "survivor" and hum and hrp and hum.Health > 0 then
+        sKey = survivorState(plr, char, hum, hrp, getKillers())
+    end
+    local lines = {
+        {"Role", CAT[role].label, S.cat[role].color},
+        {"Status", CAT[sKey].label, S.cat[sKey].color},
+        {"Health", hum and ("%d/%d"):format(math.floor(hum.Health), math.floor(hum.MaxHealth)) or "-"},
+        {"Distance", (plr ~= lp and hrp and lhrp) and ("%dm"):format(math.floor((hrp.Position - lhrp.Position).Magnitude)) or "-"},
+        {"Team", plr.Team and plr.Team.Name or "-"},
+        {"Account age", ("%d days"):format(plr.AccountAge)},
+    }
+    for _, e in ipairs(collectStats(plr)) do lines[#lines + 1] = e end
+    for i = 1, 12 do
+        local l = dGrid[(i % 2 == 1) and 1 or 2][math.floor((i + 1) / 2)]
+        local e = lines[i]
+        if e then
+            setStat(l, e[1], e[2], e[3])
+            l.Visible = true
+        else
+            l.Text = ""
+            l.Visible = false
+        end
+    end
+    local surv, killer = 0, "-"
+    for _, p in ipairs(players) do
+        if roleOf(p) == "killer" then killer = p.DisplayName elseif not isSpectator(p) then surv = surv + 1 end
+    end
+    setStat(rGrid[1][1], "Survivors", tostring(surv))
+    setStat(rGrid[1][2], "Generators", tostring(cnt("generator")))
+    setStat(rGrid[1][3], "Pallets", tostring(cnt("pallet")))
+    setStat(rGrid[2][1], "Killer", killer)
+    setStat(rGrid[2][2], "Hooks", tostring(cnt("hook")))
+    setStat(rGrid[2][3], "Windows", tostring(cnt("window")))
+end
+end
+do
+    local sP, sW = tESP:Sub("Player"), tESP:Sub("World")
+    local sD = tESP:Sub("Tampilan")
+    local cPlayers, cObj = sP:Group("Players", 1), sW:Group("Objek", 1)
+    cObj:Toggle("ESP_ObjOn", "ESP objek lain", false, function(v) S.objOn = v end)
+    for _, c in ipairs(CATS) do
+        local key = c.key
+        local target = c.player and cPlayers or cObj
+        target:Toggle("T_" .. key, c.label, c.on,
+            function(v) S.cat[key].on = v end,
+            key ~= "chased" and {id = "C_" .. key, default = S.cat[key].color, cb = function(col) S.cat[key].color = col end} or nil)
+    end
+    local cChase = sP:Group("Chase (dikejar killer)", 1)
+    cChase:Slider("ESP_ChaseDist", "Jarak chase (0 = off)", 0, 120, 40, 5, function(v) S.chaseDist = v end, "m")
+    local cRange = sW:Group("Jarak", 2)
+    cRange:Slider("ESP_MaxDist", "Jarak max objek (0 = bebas)", 0, 3000, 600, 50, function(v) S.maxDist = v end, "m")
+    local cLbl = sD:Group("Label", 1)
+    cLbl:Toggle("ESP_Names", "Nama", true, function(v) S.names = v end)
+    cLbl:Toggle("ESP_Dist", "Jarak player [27M]", true, function(v) S.dist = v end)
+    cLbl:Toggle("ESP_ObjDist", "Jarak objek [27M]", false, function(v) S.objDist = v end)
+    cLbl:Slider("ESP_TextSize", "Ukuran teks", 10, 24, 13, 1, function(v) S.textSize = v end)
+    cLbl:Slider("ESP_TextDist", "Jarak teks player", 0, 1000, 0, 50, function(v) S.textDist = v end, "m")
+    cLbl:Toggle("ESP_Outline", "Outline teks", true, function(v) S.outline = v if S.espRestyle then S.espRestyle() end end)
+    local cPerf = sD:Group("Performa ESP", 2)
+    cPerf:Slider("ESP_Rate", "Refresh ESP", 100, 1000, 250, 50, function(v) S.espMs = v end, "ms")
+    cPerf:Slider("ESP_HLMax", "Maks highlight objek", 0, 27, 8, 1, function(v) S.hlMax = v end)
+    local cCone = sP:Group("Area liat killer (tanah)", 2)
+    cCone:Toggle("Cone_On", "Aktif", true, function(v) S.cone.on = v end)
+    cCone:Slider("Cone_Angle", "Sudut area killer", 20, 120, 60, 5, function(v) S.cone.angle = v end)
+    cCone:Toggle("Cone_Line", "Garis arah kamera", true, function(v) S.cone.line = v end,
+        {id = "Cone_LineCol", default = S.cone.lineColor, cb = function(c) S.cone.lineColor = c end})
+    cCone:Toggle("Cone_Body", "Garis arah badan", false, function(v) S.cone.body = v end,
+        {id = "Cone_BodyCol", default = S.cone.bodyColor, cb = function(c) S.cone.bodyColor = c end})
+    cCone:Slider("Cone_LineLen", "Panjang garis", 5, 40, 15, 5, function(v) S.cone.lineLen = v end, "m")
+    cCone:Slider("Cone_Range", "Jarak area killer", 10, 80, 35, 5, function(v) S.cone.range = v end, "m")
+    -- Radar Rat (Jacket mask Rat): cakram tipis di tanah sekitar killer. Merah 40 stud = aura survivor kebuka 4 dtk; kuning 80 stud = killer dapat speed boost 8.6% kalau ga ada survivor di dalamnya.
+    -- Mask Jacket (kata user): Richard, Tony, Brandon, Jake, Ritcher, Graham, Alex. Rat = Richter/Ritcher (belum terverifikasi di atribut Mask, cuma Richard & Tony yang pernah ke-scan), dicocokin ke "rat"/"richter"/"ritcher"; label di bawah nampilin nama mask killer sekarang buat ngecek.
+    local R = {on = false, warn = true, any = false, t = 0, inside = false, mask = "-"}
+    local cRat = sP:Group("Radar Rat (Jacket)", 2)
+    cRat:Toggle("RAT_On", "Radar Rat (40/80 stud)", false, function(v) R.on = v end)
+    cRat:Toggle("RAT_Warn", "Notif masuk 40 stud", true, function(v) R.warn = v end)
+    cRat:Toggle("RAT_Any", "Semua mask Jacket (tes)", false, function(v) R.any = v end)
+    local ratLbl = cRat:Label("Mask killer: -")
+    local ratFolder = Instance.new("Folder")
+    ratFolder.Name = tostring(math.random(1000000, 9999999))
+    S.ratFolder = ratFolder
+    local function ratDisc(r, col, tr)
+        local d = Instance.new("Part")
+        d.Anchored, d.CanCollide, d.CanQuery, d.CanTouch, d.CastShadow = true, false, false, false, false
+        d.Shape = Enum.PartType.Cylinder
+        d.Material = Enum.Material.Neon
+        d.Color, d.Transparency = col, tr
+        d.Size = Vector3.new(0.12, r * 2, r * 2)
+        d.Parent = ratFolder
+        return d
+    end
+    local ratA = ratDisc(40, Color3.fromRGB(255, 50, 50), 0.86)
+    local ratB = ratDisc(80, Color3.fromRGB(255, 220, 0), 0.93)
+    track(RS.Heartbeat:Connect(function()
+        local now = os.clock()
+        if now - R.t < 0.1 then return end
+        R.t = now
+        local best
+        if R.on and not S.lobby then
+            for _, k in ipairs(getKillers()) do
+                local c = k.char
+                local mk = c and c:GetAttribute("MorphedKiller")
+                if type(mk) == "string" and mk:lower():find("mask", 1, true) and k.hrp and k.hrp.Parent then
+                    local m = c:GetAttribute("Mask")
+                    local ml = type(m) == "string" and m:lower() or ""
+                    if ml ~= "" and R.mask ~= m then
+                        R.mask = m
+                        pcall(function() ratLbl.Text = "Mask killer: " .. m end)
+                    end
+                    if R.any or ml:find("rat", 1, true) or ml:find("richter", 1, true) or ml:find("ritcher", 1, true) then best = k break end
+                end
+            end
+        end
+        if not best then
+            R.inside = false
+            if ratFolder.Parent then ratFolder.Parent = nil end
+            return
+        end
+        local pos = best.hrp.Position - Vector3.new(0, 3, 0)
+        local cf = CFrame.new(pos) * CFrame.Angles(0, 0, math.pi / 2)
+        ratA.CFrame, ratB.CFrame = cf, cf
+        if ratFolder.Parent ~= workspace then ratFolder.Parent = workspace end
+        local ch = lp.Character
+        local me = ch and ch:FindFirstChild("HumanoidRootPart")
+        if R.warn and me and best.char ~= ch then
+            local inside = (me.Position - best.hrp.Position).Magnitude <= 40
+            if inside and not R.inside then notify("Rat", "kamu kena aura (dalam 40 stud)") end
+            R.inside = inside
+        end
+    end))
+end
+local cSC = tSurv:Group("Auto skill check", 1)
+cSC:Toggle("SC_Enabled", "Enabled (F6)", true, function(v) S.sc.enabled = v end)
+cSC:Dropdown("SC_Mode", "Mode", {"Instant", "Perfect", "Great", "Random"}, "Perfect", function(v) S.sc.mode = v end)
+-- ===== Putar generator (tombol GEN di layar) =====
+-- Dasar: recon generator 2026-12-03. Server ngitung progres ~0.9%/dtk per sesi repair (PlayersRepairingCount); client cuma ngirim
+-- RepairEvent(titik, true/false, nil, guid, karakter). Tap GEN pas lagi repair: karakter pindah (CFrame) ke sisi generator di samping,
+-- kirim RepairEvent baru di situ, sisi lama TIDAK dihentikan (stop dari game buat sesi itu diblok), jadi sesinya tetap jalan.
+-- Pas lo berhenti repair semua sesi dihentikan. EKSPERIMEN: belum dites, server bisa nolak atau deteksi.
+-- Log diagnosa: workspace/CUQY_hub/instant_gen_log.txt
+do
+    local RepSg = game:GetService("ReplicatedStorage")
+    local HttpS = game:GetService("HttpService")
+    local REPAIR_ANIM = "101968088258360"
+    local IG = {animIds = {[REPAIR_ANIM] = true}, dwell = 0.25, sess = nil, gens = {}, genT = 0, fake = {}, real = nil, busy = false, gui = nil, btn = nil, pos = nil, drag = {}}
+    S.ig = IG
+    local LOGF = "CUQY_hub/instant_gen_log.txt"
+    local function igLog(...)
+        local p = table.pack(...)
+        for i = 1, p.n do p[i] = tostring(p[i]) end
+        pcall(function()
+            if appendfile then appendfile(LOGF, os.date("%H:%M:%S") .. " | " .. table.concat(p, " | ", 1, p.n) .. "\n") end
+        end)
+    end
+    local function genRemote(name)
+        local r = RepSg:FindFirstChild("Remotes")
+        r = r and r:FindFirstChild("Generator")
+        return r and r:FindFirstChild(name)
+    end
+    local function scanGens()
+        local now = os.clock()
+        if now - IG.genT < 2 then return IG.gens end
+        IG.genT = now
+        local list = {}
+        local map = workspace:FindFirstChild("Map")
+        local folder = map and map:FindFirstChild("Generators")
+        if folder then
+            for _, g in ipairs(folder:GetChildren()) do
+                if g:IsA("Model") then list[#list + 1] = g end
+            end
+        end
+        IG.gens = list
+        return list
+    end
+    local function genPoints(g)
+        local pts = {}
+        for _, c in ipairs(g:GetChildren()) do
+            if c:IsA("BasePart") and c.Name:find("^GeneratorPoint%d") then pts[#pts + 1] = c end
+        end
+        return pts
+    end
+    -- id animasi repair beda per sisi (diumumin server lewat RepairAnim), jadi dikumpulin dinamis; atribut char "repairing" = progres gen (0 kalau ga repair)
+    local function repairingNow(ch)
+        local a = ch:GetAttribute("repairing")
+        if (type(a) == "number" and a > 0) or a == true then return true end
+        if IG.real and IG.real.on then return true end
+        local hum = ch:FindFirstChildOfClass("Humanoid")
+        local an = hum and hum:FindFirstChildOfClass("Animator")
+        if not an then return false end
+        for _, tr in ipairs(an:GetPlayingAnimationTracks()) do
+            local an2 = tr.Animation
+            local id = an2 and tostring(an2.AnimationId):match("%d+")
+            if id and IG.animIds[id] then return true end
+        end
+        return false
+    end
+
+    -- hook RepairEvent: catat titik+guid repair asli dari game, dan blok stop dari game buat sesi yang lagi kita pertahanin
+    pcall(function()
+        if not (hookmetamethod and getnamecallmethod) then return end
+        local old
+        local wrap = newcclosure or function(f) return f end
+        old = hookmetamethod(game, "__namecall", wrap(function(self, ...)
+            if getnamecallmethod() == "FireServer" and typeof(self) == "Instance" and self.Name == "RepairEvent"
+                and not (checkcaller and checkcaller()) then
+                local a1, a2, a3, a4 = ...
+                if a2 == true then
+                    IG.real = {pt = a1, guid = a4, t = os.clock(), on = true}
+                elseif a2 == false then
+                    if IG.real and IG.real.guid == a4 then IG.real.on = false end
+                    if IG.sess and IG.sess.guids[a4] then
+                        igLog("BLOK-STOP", "guid=" .. tostring(a4):sub(1, 8), tostring(a1))
+                        return nil
+                    end
+                end
+            end
+            return old(self, ...)
+        end))
+    end)
+
+    local function igStop(why)
+        local sess = IG.sess
+        if not sess then return end
+        IG.sess = nil
+        local ev, ch = genRemote("RepairEvent"), lp.Character
+        if ev and ch then
+            for _, g in ipairs(sess.ghosts) do
+                pcall(function() ev:FireServer(g.pt, false, nil, g.guid, ch) end)
+            end
+            if sess.realGuid then pcall(function() ev:FireServer(sess.ownPt, false, nil, sess.realGuid, ch) end) end
+        end
+        igLog("STOP", why, "progress=" .. tostring(sess.gen:GetAttribute("RepairProgress")), "count=" .. tostring(sess.gen:GetAttribute("PlayersRepairingCount")))
+        task.delay(3, function() for guid in pairs(sess.guids) do IG.fake[guid] = nil end end)
+    end
+
+    -- tap GEN: pindah ke sisi samping (titik terdekat yang belum dikunjungi) dan mulai sesi repair baru di situ
+    local function igStep()
+        if IG.busy or not running then return end
+        local ch = lp.Character
+        local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+        local ev = genRemote("RepairEvent")
+        if not (hrp and ev) or roleOf(lp) == "killer" or S.lobby then return end
+        local sess = IG.sess
+        if not sess then
+            local best, bpt, bd = nil, nil, 15
+            for _, g in ipairs(scanGens()) do
+                for _, pt in ipairs(genPoints(g)) do
+                    local d = (pt.Position - hrp.Position).Magnitude
+                    if d < bd then best, bpt, bd = g, pt, d end
+                end
+            end
+            if not best then notify("Generator", "ga ada generator dekat") return end
+            local cnt = tonumber(best:GetAttribute("PlayersRepairingCount")) or 0
+            if not repairingNow(ch) and cnt < 1 then
+                igLog("NO-REPAIR", "attr=" .. tostring(ch:GetAttribute("repairing")), "real=" .. tostring(IG.real and IG.real.on), "count=" .. cnt)
+                notify("Generator", "mulai repair dulu")
+                return
+            end
+            local own = bpt
+            local real = IG.real
+            if real and typeof(real.pt) == "Instance" and real.pt.Parent == best and os.clock() - real.t < 120 then own = real.pt end
+            sess = {gen = best, ownPt = own, cur = own, visited = {[own] = true}, guids = {}, ghosts = {}, t = os.clock(), tick = 0, ticks = 0}
+            if real and real.guid and real.pt == own then
+                sess.realGuid = real.guid
+                sess.guids[real.guid] = true
+            end
+            IG.sess = sess
+            igLog("START", best:GetFullName(), "own=" .. own.Name, "realGuid=" .. tostring(sess.realGuid and sess.realGuid:sub(1, 8)), "progress=" .. tostring(best:GetAttribute("RepairProgress")), "count=" .. tostring(best:GetAttribute("PlayersRepairingCount")))
+        end
+        local nextPt, nd
+        for _, pt in ipairs(genPoints(sess.gen)) do
+            if not sess.visited[pt] then
+                local d = (pt.Position - sess.cur.Position).Magnitude
+                if not nd or d < nd then nextPt, nd = pt, d end
+            end
+        end
+        if not nextPt then notify("Generator", "semua sisi udah kepasang") return end
+        IG.busy = true
+        task.spawn(function()
+            local guid = HttpS:GenerateGUID(false):lower()
+            sess.guids[guid] = true
+            IG.fake[guid] = true
+            local center = sess.gen:GetPivot().Position
+            local pos = nextPt.Position + Vector3.new(0, 1.5, 0)
+            hrp.CFrame = CFrame.new(pos, Vector3.new(center.X, pos.Y, center.Z))
+            task.wait(IG.dwell) -- biar posisi baru sempat kereplikasi ke server
+            pcall(function() ev:FireServer(nextPt, true, nil, guid, ch) end)
+            sess.visited[nextPt] = true
+            sess.cur = nextPt
+            sess.ghosts[#sess.ghosts + 1] = {pt = nextPt, guid = guid}
+            sess.t = os.clock()
+            igLog("PINDAH", nextPt.Name, "guid=" .. guid:sub(1, 8), "sisi ke-" .. (#sess.ghosts + 1), "count=" .. tostring(sess.gen:GetAttribute("PlayersRepairingCount")), "progress=" .. tostring(sess.gen:GetAttribute("RepairProgress")))
+            IG.busy = false
+        end)
+    end
+
+    -- jaga sesi: berhenti repair / generator hilang / jadi killer -> hentikan semua sesi tambahan
+    task.spawn(function()
+        while running do
+            task.wait(0.25)
+            pcall(function()
+                local sess = IG.sess
+                if not sess then return end
+                local ch = lp.Character
+                if not ch or roleOf(lp) == "killer" or not sess.gen.Parent then igStop("karakter/generator hilang") return end
+                if not IG.busy and not repairingNow(ch) and os.clock() - sess.t > 3 then igStop("berhenti repair") return end
+                if os.clock() - sess.tick >= 2 and sess.ticks < 150 then
+                    sess.tick, sess.ticks = os.clock(), sess.ticks + 1
+                    igLog("TICK", "progress=" .. tostring(sess.gen:GetAttribute("RepairProgress")), "count=" .. tostring(sess.gen:GetAttribute("PlayersRepairingCount")), "paused=" .. tostring(sess.gen:GetAttribute("ProgressPaused")))
+                end
+            end)
+        end
+    end)
+
+    -- skill check sesi tambahan: kalau Auto skill check lagi ON, UI game yang diurus (Perfect); kalau OFF dibales success
+    task.spawn(function()
+        local ev
+        for _ = 1, 40 do
+            ev = genRemote("SkillCheckEvent")
+            if ev then break end
+            task.wait(1)
+        end
+        if not ev or not running then return end
+        track(ev.OnClientEvent:Connect(function(gen, pt, token, char, repGuid)
+            if not (IG.fake[repGuid] and char == lp.Character) then return end
+            igLog("GHOST-SC", tostring(token):sub(1, 8), S.sc.enabled and "diurus auto skill check" or "balas success")
+            if S.sc.enabled then return end
+            local res = genRemote("SkillCheckResultEvent")
+            task.delay(0.15 + math.random() * 0.2, function()
+                if res then pcall(function() res:FireServer("success", 1, gen, pt, token, char) end) end
+            end)
+        end))
+        local ra = genRemote("RepairAnim")
+        if ra then
+            track(ra.OnClientEvent:Connect(function(_, _, _, animId, _, _, _, char)
+                local id = char == lp.Character and tostring(animId):match("%d+")
+                if id and not IG.animIds[id] then
+                    IG.animIds[id] = true
+                    igLog("ANIM-ID", id)
+                end
+            end))
+        end
+        for _, n in ipairs({"SkillCheckFailEvent", "BreakGenEvent"}) do
+            local r = genRemote(n)
+            if r then
+                track(r.OnClientEvent:Connect(function(...)
+                    if IG.sess then igLog("S2C", n, tostring((...))) end
+                end))
+            end
+        end
+    end)
+
+    -- ===== tombol GEN (floating, bisa digeser) =====
+    local function igClear()
+        if IG.gui then pcall(function() IG.gui:Destroy() end) end
+        IG.gui, IG.btn = nil, nil
+        IG.drag.input = nil
+    end
+    local function igBuild(on)
+        igClear()
+        if not on or not running then return end
+        local g = Instance.new("ScreenGui")
+        g.Name = "CUQYGenSpin"
+        g.ResetOnSpawn = false
+        g.IgnoreGuiInset = true
+        g.DisplayOrder = 21
+        attach(g)
+        IG.gui = g
+        local cam = workspace.CurrentCamera
+        local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
+        local b = Instance.new("TextButton")
+        b.Name = "Gen"
+        b.Size = UDim2.fromOffset(56, 56)
+        b.Position = IG.pos or UDim2.fromOffset(math.max(0, vp.X - 230), math.floor(vp.Y * 0.45))
+        b.AutoButtonColor = false
+        b.Active = true
+        b.Text = "GEN"
+        b.TextSize = 12
+        b.Font = Enum.Font.SourceSansBold
+        b.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+        b.TextColor3 = Color3.fromRGB(240, 240, 240)
+        b.BorderSizePixel = 0
+        local uc = Instance.new("UICorner")
+        uc.CornerRadius = UDim.new(0.5, 0)
+        uc.Parent = b
+        local st = Instance.new("UIStroke")
+        st.Color = Color3.fromRGB(90, 90, 90)
+        st.Thickness = 1.5
+        st.Parent = b
+        b.Parent = g
+        IG.btn = b
+        b.InputBegan:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+                IG.drag.input, IG.drag.moved = i, false
+                IG.drag.from, IG.drag.startPos = i.Position, b.AbsolutePosition
+            end
+        end)
+    end
+    track(UIS.InputChanged:Connect(function(i)
+        local d, b = IG.drag.input, IG.btn
+        if not d or not b then return end
+        local isMouse = d.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseMovement
+        if not (isMouse or i == d) then return end
+        local delta = i.Position - IG.drag.from
+        if delta.Magnitude > 8 then IG.drag.moved = true end
+        if IG.drag.moved then
+            local cam = workspace.CurrentCamera
+            local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
+            local x = math.clamp(IG.drag.startPos.X + delta.X, 0, math.max(0, vp.X - 56))
+            local y = math.clamp(IG.drag.startPos.Y + delta.Y, 0, math.max(0, vp.Y - 56))
+            b.Position = UDim2.fromOffset(x, y)
+            IG.pos = b.Position
+        end
+    end))
+    track(UIS.InputEnded:Connect(function(i)
+        local d = IG.drag.input
+        if d and i == d then
+            local moved = IG.drag.moved
+            IG.drag.input = nil
+            if not moved then igStep() end
+        end
+    end))
+    S.igStop = function()
+        igStop("unload")
+        igClear()
+    end
+
+    cSC:Toggle("SC_GenBtn", "Tombol putar generator", false, function(v) igBuild(v) end)
+    Reg["SC_GenBtn"] = nil -- toggle yang ngirim input ga ikut disimpan di config
+    cSC:Slider("SC_Dwell", "Jeda antar sisi", 0.1, 0.6, 0.25, 0.05, function(v) IG.dwell = v end, "dtk")
+    cSC:Label("Tap GEN pas repair: pindah ke sisi samping, sisi lama tetap kerja. Eksperimen.")
+end
+do local function parryInit()
+    S.parry = {on = false, aggr = false, dist = 14, last = 0, busy = false, method = 2, hitOnly = false, circle = false, color = Color3.fromRGB(170, 0, 255), detect = false, learn = true, pre = false, hitDot = 0.55, block = 0, cdLo = 0, nl = 0, face = false, human = true, earlyK = 0.043}
+    local PARRY_DEBUG = false
+    local PARRY_LOG = false -- nyala biar kejadian meleset/salah tembak kecatet ke CUQY_parry_log.txt buat didiagnosis
+    local ATTACK_ANIMS = {}
+    for _, id in ipairs({
+        "135002183282873", "121216847022485",
+        "81963230963908", "84926129581106",
+        "117042998468241", "133963973694098", "105374834496520", "111920872708571", "101636125032002",
+        "129626174716003", "113691709436161", "130593238885843",
+        "83333467665074",
+        "98163597193511",
+        "122812055447896",
+        "132817836308238", "129784271201071", "82666958311998",
+        "78432063483146", "118907603246885", "80411309607666",
+        "139369275981139", "110355011987939",
+        "138720291317243", "115244153053858",
+        "74968262036854", "113255068724446",
+        "106871536134254",
+    }) do ATTACK_ANIMS[id] = true end
+    -- ID tambahan dari hanxhub (hasil decode _AA). Sudah disaring: ID di NOT_SWING, ID spear, dan ID lama yang pendek (2874840706, 72042024) tidak ikut.
+    for _, id in ipairs({
+        "71008020992570", "72742711718023", "72908958549833", "73923929500477",
+        "76385865186777", "76503974441748", "77081789642514", "78935059863801",
+        "79935565590141", "79965656177566", "83873880822918", "84525330720658",
+        "85030641905220", "89185525343404", "92125118598365", "92362656727126",
+        "92554564590253", "96839438835309", "99472251587670", "102055678391920",
+        "104689417033027", "109402730355822", "112166042383605", "112633191985365",
+        "112840768179724", "117207742458428", "119752564209631", "121571390309073",
+        "123047897844134", "123812278891591", "124706657239027", "124735239320776",
+        "125224839697689", "126081405469607", "126497551689502", "126527634689050",
+        "126626340093785", "126751859125353", "128241974219045", "130012819736632",
+        "130585295123651", "133002120549396", "133881825716964", "134838390519433",
+        "135403091566760", "135727476735024", "136365031119137", "137504605181913",
+        "137688077908355", "137795837089724", "137846825408335", "138045669415653",
+        "117187218825161", "105221485497534", "86868198964957", "134758728973154",
+        "132636403911470", "125350153877085", "110850539331763",
+        "75618342544502", "93902163029544", "79310600168078", "104540716539347",
+        "73681849513551", "100014992013740",
+    }) do ATTACK_ANIMS[id] = true end
+    local EARLY_ANIMS = {["125430111937587"] = 0.048, ["127417297154354"] = 0.036}
+    -- Killer Matchup: delay bawaan (detik) + BonusDist (stud) per killer. Killer ga dikenal -> "killer" (umum).
+    local KDELAY = {killer = 0.04, butcher = 0.04, abysswalker = 0.12, hidden = 0, masked = 0.05, stalker = 0, veil = 0.04, slasher = 0.05, cure = 0.03}
+    local KBONUS = {killer = 1, butcher = 1, abysswalker = 3.6, veil = 3.5, hidden = 2.2, cure = 2, stalker = 2.0, masked = 1.5, slasher = 1.2} -- Thanksgiving patch: veil lunge 23->25, abyss severance 38.5->40, stalker grab 27->30 (bonus diskala sebanding)
+    local KPAT = {{"abysswalker", "abyss"}, {"hidden", "hidden"}, {"masked", "masked"}, {"stalker", "stalker"}, {"veil", "veil"}, {"slasher", "slasher"}, {"cure", "cure"}, {"butcher", "butcher"}}
+    local kKeyC = setmetatable({}, {__mode = "k"})
+    -- nama killer dibaca dari atribut MorphedKiller / SelectedKiller (char atau player). Terverifikasi scan: Veil (2026-11-25); Abysswalker, Masked (Jacket), Butcher, dan "Killer" (= Jeff, punya atribut Frenzy) via char.MorphedKiller (2026-11-30). Slasher/Stalker/Hidden/Cure belum dicek; kalau beda, status parry nulis "(killer)".
+    local function killerKey(k)
+        local now, c = os.clock(), kKeyC[k.char]
+        if c and now - c.t < 0.5 then return c.key end
+        local pl = Players:GetPlayerFromCharacter(k.char)
+        local cand = {k.char:GetAttribute("MorphedKiller"), k.char:GetAttribute("SelectedKiller"), pl and pl:GetAttribute("SelectedKiller"), pl and pl:GetAttribute("MorphedKiller")}
+        local key = "killer"
+        for i = 1, 4 do
+            local v = cand[i]
+            if type(v) == "string" then
+                local lv = v:lower()
+                for _, e in ipairs(KPAT) do
+                    if lv:find(e[2], 1, true) then key = e[1] break end
+                end
+                if key ~= "killer" then break end
+            end
+        end
+        kKeyC[k.char] = {key = key, t = now}
+        return key
+    end
+    local function kDelay(k)
+        local P = S.parry
+        local base = P.match and (KDELAY[killerKey(k)] or KDELAY.killer) or 0
+        return math.max(0, base + (P.delayOff or 0))
+    end
+    -- killer udah dempet = ga ada waktu nunggu: delay matchup/offset dilewat, tembak langsung
+    local function kDelayAt(k, d)
+        if d <= 6 then return 0 end
+        return kDelay(k)
+    end
+    local function killerStunned(k)
+        local c = k.char
+        return c and (c:GetAttribute("IsStunned") or c:GetAttribute("Stunned")) and true or false
+    end
+    local function stunTag(k)
+        local c = k.char
+        local part = c and (c:FindFirstChild("Head") or k.hrp)
+        if not part then return end
+        local bb = Instance.new("BillboardGui")
+        bb.Size = UDim2.fromOffset(160, 30)
+        bb.StudsOffset = Vector3.new(0, 3.2, 0)
+        bb.AlwaysOnTop = true
+        bb.LightInfluence = 0
+        bb.Adornee = part
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(1, 0, 1, 0)
+        lbl.BackgroundTransparency = 1
+        lbl.Font = Enum.Font.GothamBold
+        lbl.Text = "STUN!"
+        lbl.TextSize = 20
+        lbl.TextColor3 = Color3.new(1, 1, 1)
+        lbl.TextStrokeTransparency = 0.35
+        lbl.Parent = bb
+        attach(bb)
+        return bb
+    end
+    -- Sistem Lunge: jangkauan serangan = panjang lunge (atribut char lungespeed x lungeduration, stud) + jangkauan tangan.
+    -- Jalur lunge dipotong raycast badan kalau kehalang objek solid (pallet / window / tembok), jadi killer di balik penghalang
+    -- ga dianggap nyampe cuma gara-gara radius flat. Killer tanpa atribut lunge pakai zona lama (dist + bonus) sebagai panjang lunge.
+    local LUNGE_BODY, LUNGE_LEAD = 1.2, 0.12
+    local function lungeLen(k)
+        local sp, du = k.char:GetAttribute("lungespeed"), k.char:GetAttribute("lungeduration")
+        if type(sp) == "number" and type(du) == "number" and sp > 0 and du > 0 then return sp * du end
+        return nil
+    end
+    -- raycast yang nembus part dekoratif (CanCollide false / transparan >= 0.4) dan nyari part solid beneran di belakangnya
+    local function solidRay(from, vec)
+        local ex = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p.Character then ex[#ex + 1] = p.Character end
+        end
+        local rp = RaycastParams.new()
+        rp.FilterType = Enum.RaycastFilterType.Exclude
+        rp.FilterDescendantsInstances = ex
+        for _ = 1, 6 do
+            local r = workspace:Raycast(from, vec, rp)
+            if not r then return nil end
+            local inst = r.Instance
+            local okT, tr = pcall(function() return inst.Transparency end)
+            if inst.CanCollide and not (okT and tr and tr >= 0.4) then return r end
+            ex[#ex + 1] = inst
+            rp.FilterDescendantsInstances = ex
+        end
+        return nil
+    end
+    -- tabrakan segmen (bidang XZ) vs kotak objek; balik t masuk (0..1) atau nil. Titik awal di dalam kotak = nil (killer lagi di atas objeknya).
+    local function segBox(a, b, cf, size)
+        local la, lb = cf:PointToObjectSpace(a), cf:PointToObjectSpace(b)
+        local t0, t1 = 0, 1
+        for _, s in ipairs({{la.X, lb.X - la.X, size.X / 2}, {la.Z, lb.Z - la.Z, size.Z / 2}}) do
+            local p, d, h = s[1], s[2], s[3]
+            if math.abs(d) < 1e-6 then
+                if math.abs(p) > h then return nil end
+            else
+                local ta, tb = (-h - p) / d, (h - p) / d
+                if ta > tb then ta, tb = tb, ta end
+                t0, t1 = math.max(t0, ta), math.min(t1, tb)
+                if t0 > t1 then return nil end
+            end
+        end
+        if t0 <= 0 then return nil end
+        return t0
+    end
+    -- pallet yang udah jatuh + window yang ada di jalur killer -> kita. Dibaca dari registry ESP (found) + palletDown,
+    -- jadi ga bergantung CanCollide / Transparency part-nya. Balik jarak masuk (stud) + nama objek.
+    local function mapBlock(a, b)
+        local ab = Vector3.new(b.X - a.X, 0, b.Z - a.Z)
+        local abl = ab.Magnitude
+        if abl < 0.5 or type(found) ~= "table" then return nil end
+        local bestD, bestN
+        for _, cat in ipairs({"pallet", "window"}) do
+            local reg = found[cat]
+            if reg then
+                for o in pairs(reg) do
+                    if o.Parent then
+                        local okP, piv = pcall(function() return o:GetPivot().Position end)
+                        if okP then
+                            local t = math.clamp(((piv.X - a.X) * ab.X + (piv.Z - a.Z) * ab.Z) / (abl * abl), 0, 1)
+                            local ox, oz = piv.X - (a.X + ab.X * t), piv.Z - (a.Z + ab.Z * t)
+                            if ox * ox + oz * oz <= 225 then
+                                local active = true
+                                if cat == "pallet" then
+                                    local okD, dv = pcall(S.palletDown, o)
+                                    active = okD and dv == true
+                                end
+                                if active then
+                                    local okB, cf, size = pcall(function()
+                                        if o:IsA("Model") then return o:GetBoundingBox() end
+                                        return o.CFrame, o.Size
+                                    end)
+                                    if okB and cf and size and cf.Position.Y - size.Y / 2 < a.Y + 2 and cf.Position.Y + size.Y / 2 > a.Y - 4 then
+                                        local te = segBox(a, b, cf, size)
+                                        if te and (not bestD or te * abl < bestD) then bestD, bestN = te * abl, cat end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return bestD, bestN
+    end
+    -- nil = lunge killer bisa nyampe ke kita; string = alasan skip. Return ke-2 = info buat log.
+    local function lungeVerdict(k, hrp)
+        local P = S.parry
+        if not P.lunge then return nil end
+        local kp, tp = k.hrp.Position, hrp.Position
+        local dv = Vector3.new(tp.X - kp.X, 0, tp.Z - kp.Z)
+        local dh = dv.Magnitude
+        -- kita juga lagi gerak: pakai posisi saat kena (LUNGE_LEAD dtk lagi) kalau itu lebih deket, biar ga salah skip pas kita lari ke arah killer
+        local vl = hrp.AssemblyLinearVelocity
+        local tpp = tp + Vector3.new(vl.X, 0, vl.Z) * LUNGE_LEAD
+        local dvp = Vector3.new(tpp.X - kp.X, 0, tpp.Z - kp.Z)
+        if dvp.Magnitude < dh then tp, dv, dh = tpp, dvp, dvp.Magnitude end
+        local hand = P.lungeHand or 2.5
+        if dh <= (P.nearIgnore or 6) then return nil, ("dempet %.1fm"):format(dh) end -- killer udah dekat: penghalang ga dipakai buat veto
+        local Lr = lungeLen(k)
+        local L = Lr or math.max(2, P.dist + (KBONUS[killerKey(k)] or KBONUS.killer) - hand)
+        local info = ("jarak %.1f | lunge %.1f%s | tangan %.1f"):format(dh, L, Lr and "" or " (zona lama)", hand)
+        if dh > L + hand then
+            return ("lunge killer %.1fm + tangan %.1fm < jarak %.1fm"):format(L, hand, dh), info
+        end
+        local dir = dv.Unit
+        local len = math.min(L, dh)
+        local stop, blk = L, nil
+        for _, off in ipairs({-1.5, 0, 1.5}) do
+            local r = solidRay(kp + Vector3.new(0, off, 0), dir * len)
+            if r then
+                local s = math.max(0, r.Distance - LUNGE_BODY)
+                if s < stop then stop, blk = s, r.Instance.Name end
+            end
+        end
+        local od, on = mapBlock(kp, tp)
+        if od then
+            local s = math.max(0, od - LUNGE_BODY)
+            info = info .. (" | %s di %.1fm"):format(on, od)
+            if s < stop then stop, blk = s, on end
+        end
+        info = info .. (" | stop %.1f"):format(stop)
+        if blk and dh > stop + hand then
+            return ("lunge kehalang %s di %.1fm (jangkauan %.1fm < jarak %.1fm)"):format(blk, stop, stop + hand, dh), info
+        end
+        return nil, info
+    end
+    -- Jacket (masked): panjang lunge beda per mask (atribut char lungespeed x lungeduration; Richard 27x0.6=16.2, Tiger/Tony 27x0.2=5.4). KBONUS.masked dianggap buat 16.2, diskala sebanding, minimal 0.5.
+    local function kZone(k)
+        local P = S.parry
+        if P.lunge then
+            local L = lungeLen(k)
+            if L then return L + (P.lungeHand or 2.5) end
+        end
+        if not P.match then return P.dist end
+        local key = killerKey(k)
+        local bonus = KBONUS[key] or KBONUS.killer
+        if key == "masked" then
+            local sp, du = k.char:GetAttribute("lungespeed"), k.char:GetAttribute("lungeduration")
+            if type(sp) == "number" and type(du) == "number" and sp > 0 and du > 0 then
+                bonus = math.max(0.5, KBONUS.masked * (sp * du) / 16.2)
+            end
+        end
+        return P.dist + bonus
+    end
+    local NOT_SWING = {["117070354890871"] = true, ["81198376178242"] = true, ["70719237641923"] = true, ["78196404793645"] = true, ["108286715411226"] = true, ["75857500533792"] = true,
+        ["77303734522729"] = true, ["101443662521580"] = true, ["127622545856523"] = true, ["129669521834246"] = true, ["79809716042968"] = true, ["87436543050891"] = true, ["84404617799721"] = true}
+    local cPar = tSurv:Group("Auto parry (Dagger)", 2)
+    cPar:Toggle("PAR_On", "Auto Parry", false, function(v)
+        S.parry.on = v
+        if v and S.sa and S.sa.on and Reg.SA_On then
+            Reg.SA_On.set(false)
+            notify("Auto parry", "Silent aim dimatiin (item beda)")
+        end
+    end)
+    S.parry.pre = false
+    S.parry.aimGate, S.parry.aimMin, S.parry.closeMin = false, -0.25, 8
+    S.parry.rayGate, S.parry.rayTol, S.parry.zoneManual, S.parry.rayMinD = false, 4, false, 5
+    S.parry.zoneMax, S.parry.swingDot = 22, 0
+    S.parry.baitCheck, S.parry.baitDot = true, 0.3
+    S.parry.close, S.parry.closeR, S.parry.lateSkip = false, 4.0, false
+    S.parry.losGate, S.parry.losTol = true, 1.5
+    S.parry.match, S.parry.delayOff = true, 0
+    S.parry.lunge, S.parry.lungeHand, S.parry.nearIgnore = true, 2.5, 6
+    S.parry.notifFail = true
+    S.parry.circle = true
+    S.parry.circShow = 60
+    cPar:Slider("PAR_Zone", "Jarak zona parry", 4, 25, 14, 1, function(v) S.parry.dist = v end, "m")
+    cPar:Slider("PAR_DelayOff", "Tambah / kurang delay", -0.15, 0.2, 0, 0.01, function(v) S.parry.delayOff = v end, "dtk")
+    cPar:Toggle("PAR_Lunge", "Skip kalau ketutup", true, function(v) S.parry.lunge = v S.parry.losGate = v end)
+    cPar:Toggle("PAR_Notif", "Notif kalau parry gagal", true, function(v) S.parry.notifFail = v end)
+    cPar:Toggle("PAR_Circle", "Garis zona parry", true, function(v) S.parry.circle = v end,
+        {id = "PAR_CircleCol", default = S.parry.color, cb = function(c) S.parry.color = c end})
+    local stLbl = cPar:Label("Status: OFF")
+    local cParX = tSurv:Group("Auto parry - lanjutan", 2)
+    cParX:Toggle("PAR_Match", "Killer Matchup", true, function(v) S.parry.match = v end)
+    cParX:Toggle("PAR_Bait", "Anti rege bait", true, function(v) S.parry.baitCheck = v end)
+    cParX:Slider("PAR_LungeHand", "Jangkauan tangan killer", 0, 6, 2.5, 0.5, function(v) S.parry.lungeHand = v end, "m")
+    cParX:Slider("PAR_NearIgnore", "Abaikan halangan jika dekat", 0, 12, 6, 1, function(v) S.parry.nearIgnore = v end, "m")
+    cParX:Toggle("PAR_Log", "Catat log parry (debug)", false, function(v) PARRY_LOG = v end)
+    local learned, recent, nopar, stats, idReach, idLag = {}, {}, {}, {}, {}, {}
+    local PFILE = BASE .. "CUQY_parry_btn.json" -- cuma nyimpen tombol/key parry; data animasi ga ditulis ke file
+    local pDirty = false
+    local function pWrite()
+        pDirty = false
+        if not writefile then return end
+        pcall(function()
+            writefile(PFILE, HttpService:JSONEncode({btn = S.parry.btn, key = S.parry.key and S.parry.key.Name}))
+        end)
+    end
+    -- DITUNDA: dulu tiap parry (+0.9 dtk) nulis+encode JSON sinkron di main thread -> drop FPS tiap parry.
+    -- Sekarang cuma nandain dirty, ditulis pas lagi tenang (10 dtk tanpa parry/hit) atau pas unload.
+    local function saveP() pDirty = true end
+    S.parryFlush = function() if pDirty then pWrite() end end
+    task.spawn(function()
+        while running do
+            task.wait(4)
+            local P = S.parry
+            local nowF = os.clock()
+            if pDirty and P and nowF - (P.firedT or 0) > 10 and nowF - (P.lastHitT or 0) > 10 then pcall(pWrite) end
+        end
+    end)
+    local function addLearn(id, why)
+        learned[id] = true
+        S.parry.nl = S.parry.nl + 1
+        saveP()
+        notify("Auto parry", "belajar serangan baru")
+    end
+    -- data animasi bawaan (dulu di CUQY_parry.json), sekarang di dalam script. Hasil belajar baru cuma hidup selama sesi.
+    for _, id in ipairs({"125430111937587", "127622545856523"}) do learned[id] = true S.parry.nl = S.parry.nl + 1 end
+    for _, id in ipairs({"129626174716003"}) do nopar[id] = true end
+    stats = {
+        ["101636125032002"] = {bo = 1, pf = 0, po = 0, bf = 0}, ["84926129581106"] = {bo = 1, pf = 0, po = 0, bf = 0},
+        ["117042998468241"] = {bo = 0, pf = 0, po = 0, bf = 1}, ["113691709436161"] = {bo = 2, pf = 0, po = 0, bf = 2},
+        ["100014992013740"] = {bo = 0, pf = 1, po = 0, bf = 0}, ["83333467665074"] = {bo = 2, pf = 0, po = 0, bf = 0},
+        ["127417297154354"] = {bo = 3, pf = 0, po = 0, bf = 0}, ["113255068724446"] = {bo = 1, pf = 0, po = 0, bf = 0},
+        ["98163597193511"] = {bo = 1, pf = 0, po = 0, bf = 0}, ["133963973694098"] = {bo = 0, pf = 0, po = 0, bf = 1},
+        ["129626174716003"] = {bo = 0, pf = 4, po = 2, bf = 1},
+    }
+    for id, v in pairs({
+        ["101636125032002"] = {3, 0.12}, ["100014992013740"] = {1, 0.32418207701994106},
+        ["125430111937587"] = {1, 0.2033179230056703}, ["113255068724446"] = {2, 0.7809002319700085},
+        ["117042998468241"] = {2, 0.6697984610218555}, ["129626174716003"] = {18, 3.9918515401659533},
+        ["104540716539347"] = {1, 0.49455784604651853}, ["83333467665074"] = {8, 1.0751499999314547},
+    }) do idLag[id] = {n = v[1], sum = v[2]} end
+    for id, r in pairs({["104540716539347"] = 19.969022750854492, ["117042998468241"] = 13.568427085876465}) do idReach[id] = r end
+    pcall(function()
+        if isfile and readfile and isfile(PFILE) then
+            local d = HttpService:JSONDecode(readfile(PFILE))
+            if type(d.btn) == "table" then S.parry.btn = d.btn end
+            if type(d.key) == "string" then S.parry.key = Enum.KeyCode[d.key] end
+        end
+    end)
+    idReach["106871536134254"] = math.max(idReach["106871536134254"] or 0, 16)
+    for id, r in pairs({
+        ["83333467665074"] = 12,
+        ["84926129581106"] = 15, ["81963230963908"] = 15,
+        ["129626174716003"] = 14, ["113691709436161"] = 14,
+        ["75618342544502"] = 17, ["93902163029544"] = 17,
+        ["74968262036854"] = 17, ["113255068724446"] = 17,
+        ["105374834496520"] = 17, ["111920872708571"] = 17,
+        ["130593238885843"] = 22, ["115244153053858"] = 17, ["98163597193511"] = 12,
+        ["122812055447896"] = 15, ["129784271201071"] = 15, ["118907603246885"] = 15, ["110355011987939"] = 15,
+    }) do idReach[id] = math.max(idReach[id] or 0, r) end
+    if not idLag["101636125032002"] then idLag["101636125032002"] = {n = 3, sum = 0.12} end
+    local idLagD = {}
+    local function lagAdd(id, dist, lag)
+        local r = idLagD[id]
+        if not r then r = {n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0} idLagD[id] = r end
+        if r.n >= 40 then return end
+        r.n, r.sx, r.sy, r.sxx, r.sxy = r.n + 1, r.sx + dist, r.sy + lag, r.sxx + dist * dist, r.sxy + dist * lag
+    end
+    local function lagPredict(id, dist)
+        local r = idLagD[id]
+        if not (r and r.n >= 3) then return nil end
+        local den = r.n * r.sxx - r.sx * r.sx
+        if den < 4 then return nil end
+        local b = math.max(0, (r.n * r.sxy - r.sx * r.sy) / den)
+        local a = (r.sy - b * r.sx) / r.n
+        return math.min(1.5, math.max(0.02, a + b * dist))
+    end
+    for _, pt in ipairs({{2.2, 0.13}, {8.5, 0.24}, {7.0, 0.22}}) do lagAdd("129626174716003", pt[1], pt[2]) end
+    local LOGF = BASE .. "CUQY_parry_log.txt"
+    local logbuf, logBusy = {}, false
+    local function plog(...)
+        if not (PARRY_DEBUG or PARRY_LOG) then return end
+        local a = table.pack(...)
+        for i = 1, a.n do a[i] = tostring(a[i]) end
+        logbuf[#logbuf + 1] = ("[%.2f] %s"):format(os.clock(), table.concat(a, " ", 1, a.n))
+        if #logbuf > 600 then table.remove(logbuf, 1) end
+        if writefile and not logBusy then
+            logBusy = true
+            task.delay(3, function()
+                logBusy = false
+                pcall(writefile, LOGF, table.concat(logbuf, "\n"))
+            end)
+        end
+    end
+    local function attrDump(inst)
+        local o = {}
+        if inst then
+            for k, v in pairs(inst:GetAttributes()) do o[#o + 1] = k .. "=" .. tostring(v) end
+        end
+        table.sort(o)
+        return table.concat(o, ",")
+    end
+    local function toolLoc(ch)
+        local bp = lp:FindFirstChild("Backpack")
+        if ch:FindFirstChild("Parrying Dagger") then return "char" end
+        if bp and bp:FindFirstChild("Parrying Dagger") then return "backpack" end
+        return "ga ada"
+    end
+    local function pubWhy(s)
+        s = tostring(s):gsub("[Aa]nim%s+%d%d%d%d%d+", "serangan")
+        s = s:gsub("%d%d%d%d%d%d+", "")
+        return s
+    end
+    local function render(base)
+        local P = S.parry
+        local t = base
+        local function mask(s) return PARRY_DEBUG and s or (s:gsub("%d%d%d%d%d%d+", "#")) end
+        if P.res and os.clock() - P.resT < 6 then t = t .. " | " .. mask(P.res) end
+        if PARRY_DEBUG and P.anim then t = t .. " | anim killer: " .. P.anim end
+        if PARRY_DEBUG then t = t .. " | learned " .. P.nl end
+        if P.why and os.clock() - (P.whyT or 0) < 6 then t = t .. " | skip: " .. mask(P.why) end
+        if PARRY_DEBUG and P.cdAttr then t = t .. " | " .. P.cdAttr end
+        if P.stat ~= t then P.stat = t stLbl.Text = t end
+    end
+    local function attr(k)
+        local v = lp:GetAttribute(k)
+        if v == nil and lp.Character then v = lp.Character:GetAttribute(k) end
+        return v
+    end
+    local function rm(...)
+        local o = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
+        for _, n in ipairs({...}) do o = o and o:FindFirstChild(n) end
+        return o
+    end
+    local pc = {t = 0}
+    local function parryBtn()
+        local pgui = lp:FindFirstChild("PlayerGui")
+        local m = pgui and pgui:FindFirstChild("Survivor-mob")
+        local c = m and m:FindFirstChild("Controls")
+        return c and c:FindFirstChild("Gui-mob")
+    end
+    local function findParryObj()
+        local b = parryBtn()
+        local gu = (debug and debug.getupvalues) or getupvalues
+        if not (b and getconnections and gu) then return nil end
+        local ok, cs = pcall(getconnections, b.MouseButton1Down)
+        if not ok then return nil end
+        for _, c in ipairs(cs) do
+            local f = c.Function
+            local okS, sc = pcall(function() return getfenv(f).script end)
+            if f and okS and sc and sc.Name == "ParryClient" then
+                local okU, us = pcall(gu, f)
+                if okU and type(us) == "table" then
+                    for _, u in pairs(us) do
+                        if type(u) == "table" and rawget(u, "parryEvent") then
+                            pc.self = u
+                            plog("PARRYOBJ ketemu | tool", tostring(u.tool and u.tool:GetFullName()), "| lockDuration", tostring(u.lockDuration), "| attr dagger:", attrDump(u.tool))
+                            return u
+                        end
+                    end
+                end
+            end
+        end
+        return nil
+    end
+    local function parryObj()
+        local s = pc.self
+        if s and s.tool and s.tool.Parent and s.character == lp.Character then return s end
+        if os.clock() - pc.t < 1 then return nil end
+        pc.t = os.clock()
+        pc.self = nil
+        return findParryObj()
+    end
+    task.spawn(function()
+        local ok, r = pcall(function()
+            return game:GetService("ReplicatedStorage"):WaitForChild("Remotes", 30):WaitForChild("Items", 30):WaitForChild("Parrying Dagger", 30):WaitForChild("parryResult", 30)
+        end)
+        if ok and r then
+            track(r.OnClientEvent:Connect(function(...)
+                local a = table.pack(...)
+                local cdSrv = tonumber(a[2])
+                for i = 1, a.n do a[i] = tostring(a[i]) end
+                plog("PARRYRESULT", table.concat(a, " | ", 1, a.n))
+                if cdSrv and cdSrv > 0 and cdSrv <= 120 then
+                    local P = S.parry
+                    P.block = math.max(P.block or 0, os.clock() + cdSrv)
+                end
+            end))
+        end
+    end)
+    local function ready()
+        local ch = lp.Character
+        local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+        local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+        if not (hrp and hum and hum.Health > 0) then return nil, "belum spawn / mati" end
+        if roleOf(lp) == "killer" then return nil, "kamu killer" end
+        local eq = attr("EquippedItem")
+        if eq ~= nil and eq ~= "Parrying Dagger" then return nil, "item = " .. tostring(eq) .. ", bukan dagger" end
+        if ch:GetAttribute("ParrySpent") then
+            if pc.self and pc.self.isSilenced then return nil, "dagger udah kepake (silenced, parry berhasil sebelumnya; kemungkinan sekali pakai)" end
+            return nil, "cooldown dagger (abis parry: meleset 60 dtk, sukses juga kena cooldown, log: > 17 dtk)"
+        end
+        if ch:GetAttribute("Parry") or ch:GetAttribute("Knocked") then return nil, "parry lagi aktif / knocked" end
+        if hum.PlatformStand then return nil, "PlatformStand (kena stun / ragdoll)" end
+        for an, av in pairs(ch:GetAttributes()) do
+            if av == true then
+                local ln = string.lower(tostring(an))
+                if ln:find("knock") or ln:find("downed") or ln:find("carried") or ln:find("hooked") or ln:find("incap") or ln:find("grab") then
+                    return nil, "kamu lagi downed / digendong / di-hook (" .. tostring(an) .. ")"
+                end
+            end
+        end
+        local P = S.parry
+        local now = os.clock()
+        if now < P.block then return nil, ("dagger cooldown ~%.1f dtk"):format(P.block - now) end
+        local po = parryObj()
+        if po then
+            local okC, can = pcall(po.CanUse, po)
+            if okC and can == false then
+                local function q(name) local okq, v = pcall(po[name], po) if okq then return v end return nil end
+                local why = {}
+                if q("_isEquipped") == false then why[#why + 1] = "dagger ga di-equip" end
+                if po.isSilenced then why[#why + 1] = "silenced" end
+                if po.isParryOnCooldown then why[#why + 1] = "cooldown" end
+                if po.isParryResolving then why[#why + 1] = "nunggu hasil server" end
+                if q("_isBusy") then why[#why + 1] = "lagi aksi (vault/pallet/gen/dll)" end
+                if q("_isLowHealth") then why[#why + 1] = "HP < 50%" end
+                return nil, "dagger ga bisa: " .. (#why > 0 and table.concat(why, ", ") or "?")
+            end
+        end
+        local out = {}
+        local bp = lp:FindFirstChild("Backpack")
+        for _, inst in ipairs({ch, ch:FindFirstChild("Parrying Dagger") or (bp and bp:FindFirstChild("Parrying Dagger"))}) do
+            for n, v in pairs(inst:GetAttributes()) do
+                if n:lower():find("cool") then out[#out + 1] = n .. "=" .. tostring(v) end
+            end
+        end
+        P.cdAttr = #out > 0 and table.concat(out, ",") or nil
+        for _, o in ipairs(out) do if o:find("=true$") then return nil, "attr " .. o end end
+        return ch, hum, hrp
+    end
+    local UIS = game:GetService("UserInputService")
+    local lastIn, lastKey, hookedBtn = {t = 0}, {t = 0}, setmetatable({}, {__mode = "k"})
+    local function hookBtn(b)
+        if hookedBtn[b] or not b:IsA("GuiButton") then return end
+        hookedBtn[b] = true
+        track(b.Activated:Connect(function() lastIn = {t = os.clock(), btn = b, name = b:GetFullName()} end))
+    end
+    task.spawn(function()
+        local pg = lp:WaitForChild("PlayerGui", 15)
+        if not pg then return end
+        for _, d in ipairs(pg:GetDescendants()) do hookBtn(d) end
+        track(pg.DescendantAdded:Connect(hookBtn))
+    end)
+    track(UIS.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.Keyboard then lastKey = {t = os.clock(), code = i.KeyCode} end
+    end))
+    local SKIN_NAME = {
+        ["109133187196613"] = "Default", ["75939529748815"] = "Shield/BloodShield", ["126894569253341"] = "Robot/Feedbacker",
+        ["127096285501517"] = "Katana/Enten", ["123307242865945"] = "Fish/Fih", ["81793464499285"] = "Watcher/StopWatch",
+    }
+    local skinStats = {}
+    local function startupEst()
+        local st = skinStats[S.parry.fireSkin or ""]
+        if st and (st.nNP or 0) >= 1 then return math.min(math.max(st.sumNP / st.nNP, 0.03), 0.2) end
+        return 0.10
+    end
+    local parryHooked = setmetatable({}, {__mode = "k"})
+    local function watchParryAttr()
+        local ch = lp.Character
+        if not ch or parryHooked[ch] then return end
+        parryHooked[ch] = true
+        track(ch:GetAttributeChangedSignal("Parry"):Connect(function()
+            local P = S.parry
+            if ch:GetAttribute("Parry") and P.firedT and os.clock() - P.firedT < 1.2 then
+                plog("PARRY ATTR nyala", ("+%.3fs sejak FIRE"):format(os.clock() - P.firedT))
+                local dly, pg0, sk = os.clock() - P.firedT, P.firePing or 0, P.fireSkin or "?"
+                local st = skinStats[sk]
+                if not st then st = {n = 0, sum = 0, min = 9, max = 0} skinStats[sk] = st end
+                st.n, st.sum, st.min, st.max = st.n + 1, st.sum + dly, math.min(st.min, dly), math.max(st.max, dly)
+                if pg0 > 0 and pg0 <= 0.4 then st.sumNP, st.nNP = (st.sumNP or 0) + (dly - pg0), (st.nNP or 0) + 1 end
+                plog("PARRYTIME skin", sk, SKIN_NAME[sk] or "?", ("| delay %.3f | ping %.3f | delay-ping %.3f | n %d avg %.3f min %.3f max %.3f"):format(dly, pg0, dly - pg0, st.n, st.sum / st.n, st.min, st.max))
+            end
+            if not ch:GetAttribute("Parry") or os.clock() - (P.firedT or 0) < 1.2 then return end
+            local now, info = os.clock(), {}
+            if lastIn.btn and now - lastIn.t < 0.5 then
+                P.btn, P.btnInst = {name = lastIn.btn.Name, parent = lastIn.btn.Parent and lastIn.btn.Parent.Name}, lastIn.btn
+                info[#info + 1] = "tombol " .. lastIn.name
+            end
+            if lastKey.code and now - lastKey.t < 0.5 then P.key = lastKey.code info[#info + 1] = "key " .. lastKey.code.Name end
+            P.res = "parry MANUAL kerekam: " .. (#info > 0 and table.concat(info, ", ") or "ga ada tombol/key (mungkin sentuhan layar / input lain)") .. " | item " .. tostring(attr("EquippedItem"))
+            P.resT = os.clock()
+            saveP()
+        end))
+    end
+    local function findBtn()
+        local P = S.parry
+        if P.btnInst and P.btnInst.Parent then return P.btnInst end
+        local pg, b = lp:FindFirstChild("PlayerGui"), P.btn
+        if not (pg and b) then return end
+        for _, d in ipairs(pg:GetDescendants()) do
+            if d:IsA("GuiButton") and d.Name == b.name and d.Parent and d.Parent.Name == b.parent then P.btnInst = d return d end
+        end
+    end
+    local function pressReal(ch, hum)
+        local P = S.parry
+        local bp = lp:FindFirstChild("Backpack")
+        local tool = ch:FindFirstChild("Parrying Dagger") or (bp and bp:FindFirstChild("Parrying Dagger"))
+        if tool and tool:IsA("Tool") then
+            if tool.Parent ~= ch then hum:EquipTool(tool) task.wait(0.1) end
+            tool:Activate()
+            return
+        end
+        local b = findBtn()
+        if b and firesignal then
+            pcall(firesignal, b.Activated)
+            pcall(firesignal, b.MouseButton1Click)
+            return
+        end
+        if P.key then
+            pcall(function()
+                local vim = game:GetService("VirtualInputManager")
+                vim:SendKeyEvent(true, P.key, false, game)
+                task.wait(0.03)
+                vim:SendKeyEvent(false, P.key, false, game)
+            end)
+        end
+    end
+    local function pressHandlerSlow()
+        local b = parryBtn()
+        if not b then return 0, "tombol Survivor-mob.Controls.Gui-mob ga ada" end
+        if not getconnections then return 0, "getconnections ga ada" end
+        local pos = b.AbsolutePosition + b.AbsoluteSize / 2
+        local n = 0
+        local ok, cs = pcall(getconnections, b.MouseButton1Down)
+        if not ok then return 0, "getconnections error" end
+        for _, c in ipairs(cs) do
+            local f = c.Function
+            local okS, sc = pcall(function() return getfenv(f).script end)
+            if f and okS and sc and sc.Name == "ParryClient" then
+                local ok2, err = pcall(f, pos.X, pos.Y)
+                n = n + 1
+                plog("  HANDLER ParryClient dipanggil | ok", ok2, err or "")
+            end
+        end
+        return n, n == 0 and "ParryClient ga nyambung ke Gui-mob.MouseButton1Down" or nil
+    end
+    local function attempt(ch, hum)
+        local P = S.parry
+        local hn, hwhy
+        local po = parryObj()
+        if po then
+            task.spawn(function()
+                local okP, errP = pcall(po.Parry, po)
+                plog("  Parry() selesai | ok", okP, errP or "")
+            end)
+            hn = 1
+        else
+            hn, hwhy = pressHandlerSlow()
+        end
+        if hn > 0 then
+            task.delay(0.3, function()
+                plog("  +0.3s setelah handler | Parry attr", tostring(ch:GetAttribute("Parry")), "| ParrySpent", tostring(ch:GetAttribute("ParrySpent")), "| WalkSpeed", hum.WalkSpeed)
+            end)
+            return 0
+        end
+        plog("  handler asli ga bisa:", hwhy)
+        local function on()
+            local t0 = os.clock()
+            repeat
+                if ch:GetAttribute("Parry") then return true end
+                task.wait()
+            until os.clock() - t0 > 0.3
+            return false
+        end
+        local steps = {
+            function() pressReal(ch, hum) end,
+            function() local r = rm("Items", "Parrying Dagger", "parry") if r then r:FireServer(ch) end end,
+            function()
+                local e = rm("EmoteHandler")
+                if e then e:FireServer("StopEmote") end
+                local r = rm("Items", "Parrying Dagger", "parry")
+                if r then r:FireServer(ch) end
+            end,
+        }
+        local hasPress = P.btn or P.key or P.btnInst
+        local order = {}
+        for _, i in ipairs({P.method, 2, 3, 1}) do
+            local dup = false
+            for _, o in ipairs(order) do if o == i then dup = true end end
+            if not dup and (i ~= 1 or hasPress) then order[#order + 1] = i end
+        end
+        for _, i in ipairs(order) do
+            local okc, err = pcall(steps[i])
+            local good = on()
+            plog("  step", i, "pcall", okc, err or "", "-> Parry nyala:", good, "| EquippedItem", attr("EquippedItem"), "| dagger di", toolLoc(ch), "| ParrySpent", ch:GetAttribute("ParrySpent"))
+            if good then P.method = i return i end
+        end
+        return nil
+    end
+    local function resolvePending(pd)
+        if pd.done then return end
+        pd.done = true
+        local id = pd.pid or pd.id
+        if not id then return end
+        local st = stats[id]
+        if not st then st = {pf = 0, bf = 0, po = 0, bo = 0} stats[id] = st end
+        local key = (pd.pierced and "p" or "b") .. (pd.front and "f" or "o")
+        st[key] = (st[key] or 0) + 1
+        local arah = pd.front and "depan" or "samping/belakang"
+        if pd.pierced then
+            S.parry.res = ("KENA walau parry (%s)"):format(arah)
+            S.parry.resT = os.clock()
+            if pd.front and st.pf >= 2 and st.pf > st.bf and not nopar[id] then
+                nopar[id] = true
+                notify("Auto parry", "ada serangan yang tembus parry dari depan -> di-skip (ga bisa di-parry)")
+            end
+        end
+        saveP()
+    end
+    local function nearInteract(k, toUs)
+        local kp, look = k.hrp.Position, k.hrp.CFrame.LookVector
+        local ours = look:Dot(toUs)
+        for _, cat in ipairs({"generator", "pallet", "window"}) do
+            for o in pairs(found[cat]) do
+                if o.Parent then
+                    local ok, pos = pcall(function() return o:GetPivot().Position end)
+                    if ok then
+                        local v = pos - kp
+                        local dist = v.Magnitude
+                        if dist > 0 and dist <= 8 and look:Dot(v.Unit) > ours then return cat end
+                    end
+                end
+            end
+        end
+    end
+    local function cuDetail()
+        local P = S.parry
+        local po = parryObj()
+        if not po then return "ParryClient: ga ketemu" end
+        local function f(name)
+            local ok, v = pcall(po[name], po)
+            return ok and tostring(v) or "err"
+        end
+        local ch = lp.Character
+        local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+        return ("ParryClient: equipped %s | silenced %s | cooldown %s | resolving %s | busy %s | lowHP %s | HP %s/%s | block %.1fs"):format(
+            f("_isEquipped"), tostring(po.isSilenced), tostring(po.isParryOnCooldown), tostring(po.isParryResolving), f("_isBusy"), f("_isLowHealth"),
+            hum and ("%.0f"):format(hum.Health) or "?", hum and ("%.0f"):format(hum.MaxHealth) or "?", math.max(0, P.block - os.clock()))
+    end
+    local function tryFire(reason, k, id)
+        local P = S.parry
+        if P.busy then return end
+        if P.lunge and k and k.hrp and k.hrp.Parent then
+            local c0 = lp.Character
+            local h0 = c0 and c0:FindFirstChild("HumanoidRootPart")
+            local lw, li = nil, nil
+            if h0 then lw, li = lungeVerdict(k, h0) end
+            if li then plog("LUNGE", reason, "id", id, "|", li, "->", lw and ("SKIP: " .. lw) or "ok") end
+            if lw then
+                P.why, P.whyT = lw, os.clock()
+                P.whyK, P.whyKT = lw, P.whyT
+                return
+            end
+        end
+        local ch, hum = ready()
+        if not ch then
+            local now = os.clock()
+            if P.nfWhy ~= hum or now - (P.nfT or 0) > 1 then
+                P.nfWhy, P.nfT = hum, now
+                plog("NOFIRE", reason, "id", id, "|", hum, "|", cuDetail())
+            end
+            return
+        end
+        P.busy = true
+        local t0 = os.clock()
+        P.block = t0 + 0.35
+        P.firedT = t0
+        do
+            local okp, pgv = pcall(function() return lp:GetNetworkPing() end)
+            P.firePing = okp and pgv or 0
+            local dg = ch:FindFirstChild("Parrying Dagger")
+            P.fireSkin = dg and (tostring(dg:GetAttribute("useanim")):gsub("rbxassetid://", "")) or "?"
+        end
+        task.spawn(function()
+            local hrp = ch:FindFirstChild("HumanoidRootPart")
+            if P.face and hrp and k and k.hrp.Parent then
+                local kp = k.hrp.Position
+                hrp.CFrame = CFrame.lookAt(hrp.Position, Vector3.new(kp.X, hrp.Position.Y, kp.Z))
+                task.wait(0.05)
+            end
+            local front = false
+            if hrp and k and k.hrp.Parent then
+                local dir = k.hrp.Position - hrp.Position
+                front = dir.Magnitude > 0 and hrp.CFrame.LookVector:Dot(dir.Unit) >= 0.5
+            end
+            local okA, m = pcall(attempt, ch, hum)
+            if not okA then plog("attempt error", tostring(m)) m = nil end
+            P.busy = false
+            local since = P.okT and t0 - P.okT
+            if since and since > 60 then since = nil end
+            if m then
+                if since and since < P.cdLo then P.cdLo = since end
+                P.okT = t0
+                P.block = t0 + (parryObj() and 0.8 or math.max(P.cdLo, 0.8))
+                P.res = ("parry DITEKAN via %s (%s, killer di %s) | cd>=%.1fs"):format(m == 0 and "handler asli" or ("remote metode " .. m), reason, front and "depan" or "samping/belakang", P.cdLo)
+                if m ~= 0 then notify("Auto parry", "Parry nyala (" .. reason .. ")") end
+                local pd = {id = id, front = front, t = os.clock()}
+                P.pending = pd
+                task.delay(0.9, function() resolvePending(pd) end)
+                if k and k.char then
+                    task.spawn(function()
+                        local tEnd = os.clock() + 1.5
+                        while running and os.clock() < tEnd do
+                            task.wait(0.05)
+                            if killerStunned(k) then
+                                P.res = "parry kena: killer " .. tostring(k.char.Name) .. " ke-stun"
+                                P.resT = os.clock()
+                                local bb = stunTag(k)
+                                local tS = os.clock()
+                                while running and killerStunned(k) and os.clock() - tS < 4 do task.wait(0.1) end
+                                if bb then pcall(bb.Destroy, bb) end
+                                break
+                            end
+                        end
+                    end)
+                end
+            else
+                if since then
+                    P.cdLo = math.max(P.cdLo, since + 0.25)
+                    P.block = math.max(P.okT + P.cdLo, os.clock() + 0.2)
+                else
+                    P.block = os.clock() + 1
+                end
+                P.res = ("parry GAGAL (kemungkinan cooldown) | cd>=%.1fs"):format(P.cdLo)
+            end
+            P.resT = os.clock()
+        end)
+        if PARRY_LOG or PARRY_DEBUG then plog("FIRE", reason, "id", id, "| sejak anim mulai", P.animT and ("%.3fs"):format(t0 - P.animT) or "-", "| ping", pcall(function() return lp:GetNetworkPing() end) and ("%.3f"):format(lp:GetNetworkPing()) or "?", "| char:", attrDump(ch)) end
+    end
+    local function fireDelayed(reason, k, id, dly)
+        if dly <= 0.004 then return tryFire(reason, k, id) end
+        local tq = os.clock()
+        task.delay(dly, function()
+            local P = S.parry
+            if not (running and P.on and k.hrp.Parent) then return end
+            if (P.lastHitT or 0) > tq then return end
+            if os.clock() - (P.firedT or 0) < 0.35 then return end
+            tryFire(reason, k, id)
+        end)
+    end
+    local SWING_PRIO = {
+        [Enum.AnimationPriority.Action] = true, [Enum.AnimationPriority.Action2] = true,
+        [Enum.AnimationPriority.Action3] = true, [Enum.AnimationPriority.Action4] = true,
+    }
+    local function looksLikeSwing(tr)
+        if tr.Looped or not SWING_PRIO[tr.Priority] then return false end
+        local L = tr.Length
+        return L == 0 or (L >= 0.3 and L <= 2.5)
+    end
+    local function aimOf(k)
+        local cl = k.char:GetAttribute("CamLook")
+        local v = (typeof(cl) == "Vector3") and cl or k.hrp.CFrame.LookVector
+        v = Vector3.new(v.X, 0, v.Z)
+        if v.Magnitude < 0.01 then
+            local lv = k.hrp.CFrame.LookVector
+            v = Vector3.new(lv.X, 0, lv.Z)
+        end
+        return v.Magnitude > 0.01 and v.Unit or Vector3.new(0, 0, 1)
+    end
+    local function aimDot(aim, from, to)
+        local v = Vector3.new(to.X - from.X, 0, to.Z - from.Z)
+        if v.Magnitude < 0.01 then return 1 end
+        return aim:Dot(v.Unit)
+    end
+    local losIgnore = setmetatable({}, {__mode = "k"})
+    local function losBlocked(from, to)
+        local d = to - from
+        if d.Magnitude < 1 then return false end
+        local ex = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p.Character then ex[#ex + 1] = p.Character end
+        end
+        local rp = RaycastParams.new()
+        rp.FilterType = Enum.RaycastFilterType.Exclude
+        rp.FilterDescendantsInstances = ex
+        local r = workspace:Raycast(from, d, rp)
+        if not r then return false end
+        local inst = r.Instance
+        -- part transparan / ga collide dianggap ga ngeblok beneran (dekorasi, bukan pallet/window yg masih utuh)
+        if inst.CanCollide == false then return false end
+        local okT, tr = pcall(function() return inst.Transparency end)
+        if okT and tr and tr >= 0.4 then return false end
+        return true
+    end
+    local function rayMiss(k, to)
+        local aim = aimOf(k)
+        local v = Vector3.new(to.X - k.hrp.Position.X, 0, to.Z - k.hrp.Position.Z)
+        local along = v:Dot(aim)
+        if along <= 0 then return v.Magnitude, along end
+        return math.sqrt(math.max(0, v.Magnitude * v.Magnitude - along * along)), along
+    end
+    local AIM_MIN, AIM_MARGIN = 0.55, 0.15
+    local function targetsUs(k, hrp)
+        if k.char:GetAttribute("IsChasing") and k.char:GetAttribute("ChaseTargetUserId") == lp.UserId then return true end
+        local aim, kp = aimOf(k), k.hrp.Position
+        local mine = aimDot(aim, kp, hrp.Position)
+        local dMine0 = (hrp.Position - kp).Magnitude
+        do
+            local cid = k.char:GetAttribute("ChaseTargetUserId")
+            if k.char:GetAttribute("IsChasing") and type(cid) == "number" and cid ~= 0 and cid ~= lp.UserId then
+                local pl = Players:GetPlayerByUserId(cid)
+                local c = pl and pl.Character
+                local h = c and c:FindFirstChild("HumanoidRootPart")
+                local hm = c and c:FindFirstChildOfClass("Humanoid")
+                if h and hm and hm.Health > 0 and not c:GetAttribute("Knocked") then
+                    local dT = (h.Position - kp).Magnitude
+                    if not (dMine0 < dT - 3 and mine >= AIM_MIN) then return false, "killer ngejar " .. pl.DisplayName end
+                end
+            end
+        end
+        local closeV = (k.hrp.AssemblyLinearVelocity - hrp.AssemblyLinearVelocity):Dot((hrp.Position - kp).Unit)
+        local minDot = closeV > 8 and 0.2 or AIM_MIN
+        if mine < minDot then return false, ("killer ga ngebidik kita (dot %.2f, mendekat %.0f)"):format(mine, closeV) end
+        local dMine = (hrp.Position - kp).Magnitude
+        for _, pl in ipairs(Players:GetPlayers()) do
+            if pl ~= lp and roleOf(pl) ~= "killer" then
+                local c = pl.Character
+                local h = c and c:FindFirstChild("HumanoidRootPart")
+                local hm = c and c:FindFirstChildOfClass("Humanoid")
+                if h and hm and hm.Health > 0 and not c:GetAttribute("Knocked") then
+                    local dv = (h.Position - kp).Magnitude
+                    if dv <= dMine + 3 and aimDot(aim, kp, h.Position) >= math.max(AIM_MIN, mine + AIM_MARGIN) then
+                        return false, "killer ngincer " .. pl.DisplayName
+                    end
+                end
+            end
+        end
+        return true
+    end
+    local HIT_T, EVAL_DELAY = 0.12, 0
+    local function willHit(k, hrp, tRem, id)
+        local P = S.parry
+        local kv, uv = k.hrp.AssemblyLinearVelocity, hrp.AssemblyLinearVelocity
+        local kp = k.hrp.Position + Vector3.new(kv.X, 0, kv.Z) * tRem
+        local up = hrp.Position + Vector3.new(uv.X, 0, uv.Z) * tRem
+        local d = Vector3.new(up.X - kp.X, 0, up.Z - kp.Z).Magnitude
+        local dot = aimDot(aimOf(k), kp, up)
+        return d <= kZone(k) and (dot >= P.hitDot or d <= 2.5), d, dot
+    end
+    local hooked = setmetatable({}, {__mode = "k"})
+    local hookedChar = setmetatable({}, {__mode = "k"})
+    local hookedAttr = setmetatable({}, {__mode = "k"})
+    local kanimT = {}
+    local KATTR_SKIP = {CamLook = true, VeilRenderedAt = true, AC_MovementGraceUntil = true, AC_StrictAllowedSpeedUntil = true, AC_AllowedSpeed = true, CorruptWaveAt = true, CorruptWaveFrom = true, CorruptWaveDir = true, CorruptWindupAt = true}
+    local function hookKillerAttrs(k)
+        if not PARRY_DEBUG or hookedAttr[k.char] then return end
+        hookedAttr[k.char] = true
+        local old, lastT = k.char:GetAttributes(), {}
+        plog("KATTR awal", k.char.Name, "|", attrDump(k.char))
+        track(k.char.AttributeChanged:Connect(function(name)
+            if KATTR_SKIP[name] then return end
+            local v = k.char:GetAttribute(name)
+            local pv = old[name]
+            old[name] = v
+            local ch = lp.Character
+            local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+            if not (hrp and k.hrp.Parent) then return end
+            local d = (hrp.Position - k.hrp.Position).Magnitude
+            if d > 30 then return end
+            local now = os.clock()
+            if typeof(v) == "number" and now - (lastT[name] or 0) < 0.25 then return end
+            lastT[name] = now
+            plog("KATTR", k.char.Name, name, tostring(pv), "->", tostring(v), ("| %.1fm"):format(d))
+        end))
+    end
+    local function hookKiller(k)
+        hookKillerAttrs(k)
+        local cached = hookedChar[k.char]
+        if cached and cached.Parent then return end
+        local an = k.char:FindFirstChildWhichIsA("Animator", true)
+        if not an then return end
+        hookedChar[k.char] = an
+        if hooked[an] then return end
+        hooked[an] = true
+        track(an.AnimationPlayed:Connect(function(tr)
+            local a = tr.Animation
+            local id = a and tostring(a.AnimationId):match("%d+")
+            if not (id and k.hrp.Parent) then return end
+            local P = S.parry
+            if not tr.Looped then
+                local now = os.clock()
+                recent[#recent + 1] = {id = id, t = now, pos = k.hrp.Position, swing = looksLikeSwing(tr)}
+                if ATTACK_ANIMS[id] or learned[id] then P.lastAtkT = now end
+                while #recent > 0 and (now - recent[1].t > 2 or #recent > 30) do table.remove(recent, 1) end
+            end
+            local ch = lp.Character
+            local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+            if not hrp then return end
+            local off = hrp.Position - k.hrp.Position
+            local d = off.Magnitude
+            if PARRY_DEBUG and d <= 30 and d > 0 then
+                local nk = os.clock()
+                kanimT[id] = kanimT[id] or 0
+                if nk - kanimT[id] > 0.5 then
+                    kanimT[id] = nk
+                    plog("KANIM", id, "| prio", tostring(tr.Priority):gsub("Enum.AnimationPriority.", ""), ("| len %.2f | %s | %.1fm | killer %s"):format(tr.Length, tr.Looped and "loop" or "once", d, k.char.Name))
+                end
+            end
+            if d > 30 or d == 0 then return end
+            local nowT = os.clock()
+            if P.lastId == id and nowT - (P.lastIdT or 0) < 0.1 then return end
+            P.lastId, P.lastIdT = id, nowT
+            P.anim = ("%s %.2fs %.0fm %s"):format(id, tr.Length, d, tr.Looped and "loop" or "once")
+            P.animT = os.clock()
+            if not P.on then return end
+            local E = P.early
+            if E and E.k == k and (ATTACK_ANIMS[id] or learned[id]) and not E.stk and nowT - E.t > 0.05 and nowT - E.t < 1.2 then
+                E.stk = true
+                plog("STRIKE", id, ("| ancang->ayunan %.2fs | jarak ancang %.1fm"):format(nowT - E.t, E.d))
+            end
+            if EARLY_ANIMS[id] and not nopar[id] then
+                local nowE = os.clock()
+                local chasingUs = k.char:GetAttribute("IsChasing") and k.char:GetAttribute("ChaseTargetUserId") == lp.UserId
+                local whyE
+                local pingE = 0
+                pcall(function() pingE = lp:GetNetworkPing() end)
+                local needE = math.min(pingE, 0.25) + startupEst()
+                local hitInE = ((P.earlyKs and P.earlyKs[id]) or EARLY_ANIMS[id]) * d
+                local missE = P.rayGate and rayMiss(k, hrp.Position) or 0
+                local zoneE = kZone(k)
+                local lwE = (d <= zoneE) and lungeVerdict(k, hrp) or nil
+                if d > zoneE then whyE = ("ancang-ancang tapi killer %.0fm (> zona %.0fm)"):format(d, zoneE)
+                elseif lwE then whyE = "ancang-ancang tapi " .. lwE
+                elseif P.rayGate and missE > P.rayTol * 1.5 and d > P.rayMinD then whyE = ("ancang-ancang tapi garis bidik meleset %.1fm (toleransi %.1f x1.5)"):format(missE, P.rayTol)
+                elseif not (chasingUs or d <= 10) then whyE = ("ancang-ancang tapi killer ga ngejar kita (%.0fm)"):format(d)
+                elseif killerStunned(k) then whyE = "ancang-ancang tapi killer lagi stun"
+                elseif nowE - (P.lastHitT or 0) < 0.3 then whyE = "ancang-ancang tapi baru abis hit"
+                elseif P.lateSkip and hitInE < needE - 0.03 then whyE = ("ancang-ancang tapi pasti telat: ancang->hit ~%.2fs < latensi parry %.2fs (dagger dihemat)"):format(hitInE, needE) end
+                plog("EARLY anim", id, ("| %.1fm | ngejar kita %s | ->"):format(d, tostring(chasingUs and true or false)), whyE and ("SKIP: " .. whyE) or "TEMBAK")
+                if whyE then P.why, P.whyT = whyE, nowE P.whyK, P.whyKT = whyE, nowE return end
+                P.lastEval = nil
+                P.early = {id = id, t = nowE, d = d, k = k}
+                if not (P.human or P.baitCheck) then
+                    fireDelayed("ancang-ancang", k, id, kDelay(k))
+                    return
+                end
+                local ping = 0
+                pcall(function() ping = lp:GetNetworkPing() end)
+                ping = math.min(ping, 0.25)
+                local lead = math.min(startupEst() + ping, 0.5)
+                local K = (P.earlyKs and P.earlyKs[id]) or EARLY_ANIMS[id]
+                local tFire = nowE + math.max(0, K * d - lead)
+                local d0 = d
+                task.spawn(function()
+                    while running and os.clock() < tFire do task.wait() end
+                    local P3 = S.parry
+                    local c3 = lp.Character
+                    local h3 = c3 and c3:FindFirstChild("HumanoidRootPart")
+                    if not (running and P3.on and h3 and k.hrp.Parent) then return end
+                    local d3 = (h3.Position - k.hrp.Position).Magnitude
+                    local why3
+                    local lw3 = P3.lunge and (lungeVerdict(k, h3)) or nil
+                    if os.clock() - (P3.firedT or 0) < 1 then why3 = "udah ditembak lewat jalur lain"
+                    elseif (P3.lastHitT or 0) > nowE then why3 = "udah ada hit sebelum waktunya"
+                    elseif d3 > 18 or d3 > d0 + 4 then why3 = ("killer ngejauh (%.1fm -> %.1fm), kemungkinan pancingan"):format(d0, d3)
+                    elseif lw3 then why3 = "ketutup penghalang / di luar jangkauan lunge (dicek ulang pas mau nembak)"
+                    elseif P3.baitCheck and (tFire - nowE) >= 0.03 then
+                        local dot3 = aimDot(aimOf(k), k.hrp.Position, h3.Position)
+                        plog("EARLY cek arah", ("dot %.2f (min %.2f) | tunggu %.2fs"):format(dot3, P3.baitDot, tFire - nowE))
+                        if dot3 < P3.baitDot then why3 = ("killer muter kamera ke arah lain (dot %.2f) = rege bait"):format(dot3) end
+                    end
+                    plog("EARLY tunda", ("%.2fs"):format(tFire - nowE), ("| jarak %.1f -> %.1f | K %.3f | lead %.2f |"):format(d0, d3, K, lead), why3 and ("BATAL: " .. why3) or "TEMBAK")
+                    if why3 then P3.why, P3.whyT = why3, os.clock() P3.whyK, P3.whyKT = why3, os.clock() return end
+                    tryFire("ancang-ancang (ditunda)", k, id)
+                end)
+                return
+            end
+            local toUs = off.Unit
+            local known = ATTACK_ANIMS[id] or learned[id]
+            local closing = (k.hrp.AssemblyLinearVelocity - hrp.AssemblyLinearVelocity):Dot(toUs)
+            local base = kZone(k)
+            local reach = base
+            local why
+            if NOT_SWING[id] then why = "anim recovery, bukan serangan"
+            elseif not (known or (P.detect and looksLikeSwing(tr))) then why = "serangan belum dikenal"
+            elseif nopar[id] then why = "serangan ini ga bisa di-parry"
+            elseif not known and nowT - (P.lastHitT or 0) < 0.6 then why = "tebakan: baru abis hit (anim recovery)"
+            elseif not known and (k.char:GetAttribute("IsCarrying") or k.char:GetAttribute("Immobile") or k.char:GetAttribute("IsStunned")) then why = "tebakan: killer lagi bawa / ga gerak / stun"
+            elseif not known and not (k.char:GetAttribute("IsChasing") and k.char:GetAttribute("ChaseTargetUserId") == lp.UserId) then
+                why = "tebakan: killer ga lagi ngejar kita"
+            elseif killerStunned(k) then why = "killer lagi stun (ga bisa nyerang)"
+            elseif d > reach then why = ("killer %.0fm, di luar jarak (reach %.0fm)"):format(d, reach) P.lastSkip = {id = id, t = os.clock(), d = d}
+            else
+                local lwhy, linfo = lungeVerdict(k, hrp)
+                if linfo then plog("LUNGE ayunan", id, "|", linfo, "->", lwhy and ("SKIP: " .. lwhy) or "ok") end
+                if PARRY_LOG or PARRY_DEBUG then
+                    -- diagnostik: atribut killer (nyari atribut lunge) sekali per killer, + ukur seberapa jauh killer beneran maju
+                    P.kAttrSeen = P.kAttrSeen or setmetatable({}, {__mode = "k"})
+                    if not P.kAttrSeen[k.char] then
+                        P.kAttrSeen[k.char] = true
+                        plog("KILLER ATTR", killerKey(k), attrDump(k.char))
+                    end
+                    if not lwhy then
+                        task.spawn(function()
+                            local kp0 = k.hrp.Position
+                            local d0m = (hrp.Position - kp0).Magnitude
+                            local mx, mn = 0, d0m
+                            for _ = 1, 16 do
+                                task.wait(0.05)
+                                if not (k.hrp.Parent and hrp.Parent) then break end
+                                local kp1 = k.hrp.Position
+                                mx = math.max(mx, Vector3.new(kp1.X - kp0.X, 0, kp1.Z - kp0.Z).Magnitude)
+                                mn = math.min(mn, (hrp.Position - kp1).Magnitude)
+                            end
+                            plog("UKUR", id, ("| jarak awal %.1f | killer maju maks %.1f | jarak terdekat ke kita %.1f (0.8 dtk)"):format(d0m, mx, mn))
+                        end)
+                    end
+                end
+                if lwhy then why = lwhy
+                else
+                    local ok, w = targetsUs(k, hrp)
+                    if not ok then why = w
+                    else
+                        local near = (not known) and nearInteract(k, toUs)
+                        if near then why = "killer lagi ngerjain " .. near end
+                    end
+                end
+            end
+            if why then
+                P.why, P.whyT = why, os.clock()
+                if known then P.whyK, P.whyKT = why, os.clock() plog("SKIP anim", id, "|", why) end
+                return
+            end
+            local reason = known and "ayunan" or "ayunan (tebakan)"
+            local function evalFire()
+                local P2 = S.parry
+                if not (running and P2.on and k.hrp.Parent) then return end
+                local c2 = lp.Character
+                local h2 = c2 and c2:FindFirstChild("HumanoidRootPart")
+                if not h2 then return end
+                local ok2, d2, dot2 = willHit(k, h2, HIT_T - EVAL_DELAY, id)
+                P2.lastEval = {id = id, t = os.clock(), d = d2, dot = dot2}
+                plog("EVAL anim", id, ("| d_prediksi %.1f (range %.1f) | dot %.2f (min %.2f) | jarak skrg %.1f | ->"):format(d2, kZone(k), dot2, P2.hitDot, (h2.Position - k.hrp.Position).Magnitude), (ok2 or not P2.hitOnly) and "TEMBAK" or "SKIP (ga bakal kena)")
+                if P2.rayGate then
+                    local offv = h2.Position - k.hrp.Position
+                    local closing2 = 0
+                    if offv.Magnitude > 0.01 then
+                        closing2 = (k.hrp.AssemblyLinearVelocity - h2.AssemblyLinearVelocity):Dot(offv.Unit)
+                    end
+                    local miss, along = rayMiss(k, h2.Position)
+                    local bad = miss > P2.rayTol and closing2 < P2.closeMin and d2 > P2.rayMinD
+                    local cs = P2.inClose and P2.inClose[k.char]
+                    local bl = Vector3.new(k.hrp.CFrame.LookVector.X, 0, k.hrp.CFrame.LookVector.Z)
+                    local tu = Vector3.new(offv.X, 0, offv.Z)
+                    local bodyDot = (bl.Magnitude > 0.1 and tu.Magnitude > 0.1) and bl.Unit:Dot(tu.Unit) or -1
+                    plog("RAYGATE", id, (" | garis meleset %.1fm (toleransi %.1f) | sepanjang garis %.1fm | badan dot %.2f | closing %.1f (min %.1f) | di <=4m sejak %s | ->"):format(miss, P2.rayTol, along, bodyDot, closing2, P2.closeMin, cs and ("%.2fs"):format(os.clock() - cs) or "-"), bad and "SKIP" or "ok")
+                    if bad then
+                        P2.why, P2.whyT = (" garis bidik killer meleset %.1fm dari kita (toleransi %.1f)"):format(miss, P2.rayTol), os.clock()
+                        P2.whyK, P2.whyKT = P2.why, P2.whyT
+                        return
+                    end
+                elseif P2.aimGate then
+                    local offv = h2.Position - k.hrp.Position
+                    local closing2 = 0
+                    if offv.Magnitude > 0.01 then
+                        closing2 = (k.hrp.AssemblyLinearVelocity - h2.AssemblyLinearVelocity):Dot(offv.Unit)
+                    end
+                    local bad = dot2 < P2.aimMin and d2 > 2.5 and closing2 < P2.closeMin
+                    local cs = P2.inClose and P2.inClose[k.char]
+                    plog("AIMGATE", id, (" | dot %.2f (min %.2f) | closing %.1f (min %.1f) | d_prediksi %.1f | di <=4m sejak %s | ->"):format(dot2, P2.aimMin, closing2, P2.closeMin, d2, cs and ("%.2fs"):format(os.clock() - cs) or "-"), bad and "SKIP" or "ok")
+                    if bad then
+                        P2.why, P2.whyT = (" ayunan ga ngadep kita (dot %.2f, closing %.1f)"):format(dot2, closing2), os.clock()
+                        P2.whyK, P2.whyKT = P2.why, P2.whyT
+                        return
+                    end
+                end
+                if P2.baitCheck and dot2 < P2.swingDot and d2 > 2 then
+                    P2.why, P2.whyT = (" arah kamera killer dot %.2f < min %.2f"):format(dot2, P2.swingDot), os.clock()
+                    P2.whyK, P2.whyKT = P2.why, P2.whyT
+                    plog("SKIP anim", id, ("| arah kamera dot %.2f < min %.2f (anti rege bait jalur ayun) | %.1fm"):format(dot2, P2.swingDot, d2))
+                    return
+                end
+                if P2.hitOnly and not ok2 then
+                    P2.why, P2.whyT = ("ayunan diprediksi meleset (d %.1f > %.1f / dot %.2f)"):format(d2, kZone(k), dot2), os.clock()
+                    P2.whyK, P2.whyKT = P2.why, P2.whyT
+                    return
+                end
+                local lg = idLag[id]
+                local lagD = lagPredict(id, d2)
+                if (lg and lg.n >= 2) or lagD then
+                    local png = 0
+                    pcall(function() png = lp:GetNetworkPing() end)
+                    png = math.min(png, 0.25)
+                    local avg, need = lagD or (lg.sum / lg.n), png + startupEst()
+                    if P2.lateSkip and avg < need then
+                        P2.why, P2.whyT = ("serangan pasti telat (jeda %.2fs < latensi parry %.2fs)"):format(avg, need), os.clock()
+                        P2.whyK, P2.whyKT = P2.why, P2.whyT
+                        plog("SKIP anim", id, "| pasti telat: jeda anim->hit", (lagD and "(prediksi @ %.1fm)" or "(rata2)"):format(d2), ("%.3fs"):format(avg), "< latensi parry", ("%.3fs"):format(need), "| dagger dihemat biar ga kena cooldown 60 dtk")
+                        return
+                    end
+                end
+                fireDelayed(reason, k, id, kDelayAt(k, d2))
+            end
+            if EVAL_DELAY > 0 then task.delay(EVAL_DELAY, evalFire) else evalFire() end
+        end))
+    end
+    local hits, watched = {}, setmetatable({}, {__mode = "k"})
+    local function watchHum(hum, mine)
+        if watched[hum] then return end
+        watched[hum] = true
+        local last = hum.Health
+        track(hum.HealthChanged:Connect(function(h)
+            local drop = h < last - 0.5
+            last = h
+            if not drop then return end
+            S.parry.lastHitT = os.clock()
+            local vh = hum.Parent and hum.Parent:FindFirstChild("HumanoidRootPart")
+            if not vh then return end
+            local now = os.clock()
+            local best
+            for i = 1, #recent do
+                local e = recent[i]
+                local dt = now - e.t
+                if dt <= 0.6 and dt >= 0.03 and (vh.Position - e.pos).Magnitude <= 22 then
+                    if not best or (e.swing and not best.swing) then best = e end
+                end
+            end
+            if mine then
+                local rl, seenR = {}, {}
+                for i = 1, #recent do
+                    local e = recent[i]
+                    if now - e.t <= 1.2 and not seenR[e.id] then seenR[e.id] = true rl[#rl + 1] = ("%s(-%.2fs)"):format(e.id, now - e.t) end
+                end
+                plog("RECENT anim <= 1.2s sebelum hit:", #rl > 0 and table.concat(rl, ", ") or "-")
+                local Ee = S.parry.early
+                if Ee and not Ee.cal and now - Ee.t > 0.05 and now - Ee.t < 1.5 then
+                    Ee.cal = true
+                    local ks = S.parry.earlyKs
+                    if not ks then ks = {} S.parry.earlyKs = ks end
+                    local oldK = ks[Ee.id] or EARLY_ANIMS[Ee.id] or 0.04
+                    local obs = (now - Ee.t) / math.max(Ee.d, 1)
+                    ks[Ee.id] = math.min(0.12, math.max(0.015, oldK * 0.6 + obs * 0.4))
+                    plog("KALIBRASI ancang->hit", Ee.id, ("| %.2fs @ %.1fm | K %.3f -> %.3f"):format(now - Ee.t, Ee.d, oldK, ks[Ee.id]))
+                end
+                if best and best.id and not NOT_SWING[best.id] then
+                    local lg = idLag[best.id]
+                    if not lg then lg = {n = 0, sum = 0} idLag[best.id] = lg end
+                    if lg.n < 20 then lg.n = lg.n + 1 lg.sum = lg.sum + (now - best.t) end
+                    if (now - best.t) < 1 then lagAdd(best.id, (vh.Position - best.pos).Magnitude, now - best.t) end
+                    saveP()
+                end
+                plog("HIT KITA | HP", ("%.0f/%.0f"):format(hum.Health, hum.MaxHealth), "| anim", best and best.id or "?", "| Parry", tostring(hum.Parent and hum.Parent:GetAttribute("Parry")), "| sejak FIRE", S.parry.firedT and ("%.3fs"):format(now - S.parry.firedT) or "-")
+                local ls = S.parry.lastSkip
+                if ls and (not best or ls.id == best.id) and now - ls.t <= 0.8 and ls.d > (idReach[ls.id] or S.parry.dist) then
+                    local old = idReach[ls.id] or S.parry.dist
+                    idReach[ls.id] = math.min(ls.d + 1.5, 22)
+                    plog("KALIBRASI per-anim", ls.id, "| reach", ("%.1f -> %.1f"):format(old, idReach[ls.id]))
+                    saveP()
+                    notify("Auto parry: kalibrasi", "jangkauan serangan itu dilebarin dari hit tadi")
+                    S.parry.lastSkip = nil
+                end
+                local pd = S.parry.pending
+                if pd and not pd.done and now - pd.t <= 0.8 then
+                    pd.pierced, pd.pid = true, best and best.id
+                    resolvePending(pd)
+                end
+                local Pd = S.parry
+                if Pd.on and now - (Pd.hitNotifT or 0) > 1.5 then
+                    local nearK = best ~= nil
+                    if not nearK then
+                        for _, kk in ipairs(getKillers()) do
+                            if kk.hrp.Parent and (kk.hrp.Position - vh.Position).Magnitude <= 25 then nearK = true break end
+                        end
+                    end
+                    if nearK then
+                        local since = Pd.firedT and (now - Pd.firedT) or nil
+                        local why
+                        local keepRes = false
+                        if since and since <= 1.0 then
+                            if since < 0.25 then why = ("TELAT: parry ditembak %.2fs sebelum hit (parry belum nyala / anim killer telat kebaca)"):format(since)
+                            else why = ("tembus: parry ditembak %.2fs sebelum hit"):format(since) keepRes = true end
+                        elseif (Pd.whyK and now - (Pd.whyKT or 0) < 1.5) or (Pd.nfWhy and now - (Pd.nfT or 0) < 1.5) then
+                            local wOK = Pd.whyK and now - (Pd.whyKT or 0) < 1.5
+                            local nOK = Pd.nfWhy and now - (Pd.nfT or 0) < 1.5
+                            if nOK and (not wOK or (Pd.nfT or 0) >= (Pd.whyKT or 0)) then why = "ga bisa nembak: " .. tostring(Pd.nfWhy)
+                            else why = "di-skip: " .. Pd.whyK end
+                        else why = "ga ada anim serang ke-detect (anim belum dikenal?)" end
+                        Pd.hitNotifT = now
+                        if not keepRes then Pd.res, Pd.resT = "KENA HIT, " .. why, now end
+                        plog("HIT DIAG |", why)
+                        if Pd.notifFail ~= false then notify("Parry gagal", pubWhy(why)) end
+                    end
+                end
+            end
+            if best and S.parry.learn and not (learned[best.id] or ATTACK_ANIMS[best.id]) then
+                hits[best.id] = (hits[best.id] or 0) + 1
+                if best.swing or hits[best.id] >= 2 then addLearn(best.id, mine and "hit kita" or "hit survivor lain") end
+            end
+        end))
+    end
+    local function watchAll()
+        for _, pl in ipairs(Players:GetPlayers()) do
+            local hum = pl.Character and pl.Character:FindFirstChildOfClass("Humanoid")
+            if hum and roleOf(pl) ~= "killer" then watchHum(hum, pl == lp) end
+        end
+    end
+    local function parryTick()
+        local P = S.parry
+        if not (running and (P.on or P.aggr)) then render("Status: OFF") return end
+        if not S.awake("dagger") then render("Status: tidur (bukan dagger / lagi killer)") return end
+        local ks = getKillers()
+        for _, k in ipairs(ks) do hookKiller(k) end
+        watchAll()
+        watchParryAttr()
+        local ch, hum, hrp = ready()
+        if not ch then render("Status: " .. hum) return end
+        local ping = 0
+        pcall(function() ping = lp:GetNetworkPing() end)
+        local nd, nkk = math.huge, nil
+        for _, k in ipairs(ks) do
+            local off = hrp.Position - k.hrp.Position
+            local d = off.Magnitude
+            if d > 0 then
+                if d < nd then nd, nkk = d, k end
+                if P.aggr and d <= P.dist * 1.6 and k.char:GetAttribute("IsChasing") and k.char:GetAttribute("ChaseTargetUserId") == lp.UserId then
+                    local u = off.Unit
+                    local closing = (k.hrp.AssemblyLinearVelocity - hrp.AssemblyLinearVelocity):Dot(u)
+                    if closing > 4 and d / closing <= 0.4 + ping / 2 and targetsUs(k, hrp) and not nearInteract(k, u) then tryFire("predict", k) end
+                end
+            end
+        end
+        if P.on then
+            local nowC = os.clock()
+            P.inClose = P.inClose or setmetatable({}, {__mode = "k"})
+            for _, k in ipairs(ks) do
+                local dC = (hrp.Position - k.hrp.Position).Magnitude
+                if dC <= 4 then
+                    if not P.inClose[k.char] then P.inClose[k.char] = nowC end
+                elseif dC > 5 then
+                    P.inClose[k.char] = nil
+                end
+            end
+        end
+        if P.close and P.on then
+            local nowP = os.clock()
+            if nowP - (P.closeT or 0) > 1.0 and nowP - (P.lastHitT or 0) > 3.0 and nowP - (P.lastAtkT or 0) > 3.0 then
+                for _, k in ipairs(ks) do
+                    local ck = k.char
+                    if ck:GetAttribute("IsChasing") and ck:GetAttribute("ChaseTargetUserId") == lp.UserId
+                        and not (ck:GetAttribute("IsCarrying") or ck:GetAttribute("Immobile") or ck:GetAttribute("IsStunned")) then
+                        local off = hrp.Position - k.hrp.Position
+                        local d = off.Magnitude
+                        if d > 0 and d <= P.closeR then
+                            local u = off.Unit
+                            local closing = (k.hrp.AssemblyLinearVelocity - hrp.AssemblyLinearVelocity):Dot(u)
+                            local adot = aimDot(aimOf(k), k.hrp.Position, hrp.Position)
+                            if closing > -8 and not nearInteract(k, u) then
+                                P.closeT = nowP
+                                plog("CLOSE-FIRE", k.char.Name, (" | %.1fm | closing %.1f | dot %.2f | ping %.3f"):format(d, closing, adot, ping))
+                                tryFire("dekat", k)
+                                break
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if P.pre and P.on then
+            local nowP = os.clock()
+            if nowP - (P.preT or 0) > 1.0 and nowP - (P.lastHitT or 0) > 1.0 then
+                for _, k in ipairs(ks) do
+                    local ck = k.char
+                    if ck:GetAttribute("IsChasing") and ck:GetAttribute("ChaseTargetUserId") == lp.UserId
+                        and not (ck:GetAttribute("IsCarrying") or ck:GetAttribute("Immobile") or ck:GetAttribute("IsStunned")) then
+                        local off = hrp.Position - k.hrp.Position
+                        local d = off.Magnitude
+                        if d > 0 and d <= 12 then
+                            local u = off.Unit
+                            local closing = (k.hrp.AssemblyLinearVelocity - hrp.AssemblyLinearVelocity):Dot(u)
+                            local adot = aimDot(aimOf(k), k.hrp.Position, hrp.Position)
+                            if (d <= 5.5 or (closing > 3 and d / closing <= 0.35 + ping)) and adot >= 0.5 and not nearInteract(k, u) then
+                                P.preT = nowP
+                                plog("PRE-FIRE", k.char.Name, ("| %.1fm | closing %.1f | dot %.2f | ping %.3f"):format(d, closing, adot, ping))
+                                tryFire("preemptive", k)
+                                break
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        local lgS = ""
+        if P.lunge and nkk then
+            local lgL = lungeLen(nkk)
+            lgS = lgL and (" | lunge %.1fm"):format(lgL) or " | lunge ? (pakai zona lama)"
+        end
+        render(nd < math.huge and ("Status: siap | killer terdekat %.0fm%s%s"):format(nd, (P.match and nkk) and (" (" .. killerKey(nkk) .. ")") or "", lgS) or "Status: siap | ga ada killer")
+    end
+    task.spawn(function()
+        while running do
+            local t0 = RS.prof.on and os.clock()
+            pcall(parryTick)
+            if t0 then RS.prof.add("parryTick", t0) end
+            task.wait(0.05)
+        end
+    end)
+    local RING_MAX, DASH_W, DASH_H = 64, 0.3, 0.12
+    local ring = {folder = Instance.new("Folder"), pool = {}, act = {}, cfs = {}, n = 0, len = 0, a = 0, hot = 0,
+        near = false, inZone = false, spin = 0, tr = -1, col = nil}
+    ring.folder.Name = tostring(math.random(1000000, 9999999))
+    S.parryCircle = ring.folder
+    for i = 1, RING_MAX do
+        local p = Instance.new("Part")
+        p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = true, false, false, false, false
+        p.Material = Enum.Material.Neon
+        p.Transparency = 1
+        p.Size = Vector3.new(1, DASH_H, DASH_W)
+        ring.pool[i] = p
+    end
+    local function ringCount(n)
+        ring.n, ring.len, ring.tr, ring.col = n, 0, -1, nil
+        ring.act, ring.cfs = {}, {}
+        for i = 1, RING_MAX do
+            local p = ring.pool[i]
+            if i <= n then
+                ring.act[i] = p
+                p.Parent = ring.folder
+            else
+                p.Parent = nil
+            end
+        end
+    end
+    local ringKs, ringT, ringSelfK = {}, 0, false
+    -- circle is visual only: radius = zona nearest killer (dist + BonusDist), auto parry hitung sendiri lewat kZone()
+    track(RS.RenderStepped:Connect(function(dt)
+        local okR, errR = pcall(function()
+            local P = S.parry
+            local ch = lp.Character
+            local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+            local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+            local cam = workspace.CurrentCamera
+            if not (hrp and hum and cam) then
+                ring.a = 0
+                if ring.folder.Parent then ring.folder.Parent = nil end
+                return
+            end
+            local r = P.circR or P.dist
+            local want = false
+            if P.circle and not S.lobby and hum.Health > 0 and S.awake("dagger") then
+                local now = os.clock()
+                if now - ringT > 0.12 then
+                    ringT = now
+                    ringSelfK = roleOf(lp) == "killer"
+                    ringKs = getKillers()
+                end
+                if not ringSelfK then
+                    local nd, p0, nk = math.huge, hrp.Position, nil
+                    for _, k in ipairs(ringKs) do
+                        if k.char ~= ch and k.hrp.Parent then
+                            local d = (k.hrp.Position - p0).Magnitude
+                            if d < nd then nd, nk = d, k end
+                        end
+                    end
+                    if nk and not P.circR then r = kZone(nk) end
+                    local show = P.circShow or 60
+                    ring.near = nd <= r + (ring.near and show + 4 or show)
+                    ring.inZone = nd <= r
+                    want = ring.near or show >= 60
+                end
+            else
+                ring.near, ring.inZone = false, false
+            end
+            local target = want and 1 or 0
+            if ring.a ~= target then
+                ring.a = ring.a + (target - ring.a) * math.min(1, dt * (want and 10 or 7))
+                if math.abs(target - ring.a) < 0.01 then ring.a = target end
+            end
+            if ring.a <= 0 then
+                if ring.folder.Parent then ring.folder.Parent = nil end
+                return
+            end
+            if ring.folder.Parent ~= cam then ring.folder.Parent = cam end
+            local n = math.clamp(math.floor(r * 2.6 + 0.5), 20, RING_MAX)
+            if n ~= ring.n then ringCount(n) end
+            local act, cfs = ring.act, ring.cfs
+            ring.hot = ring.hot + ((ring.inZone and want) and 1 - ring.hot or -ring.hot) * math.min(1, dt * 8)
+            local e = ring.a * ring.a * (3 - 2 * ring.a)
+            local tr = 1 - (1 - (0.3 - 0.22 * ring.hot)) * e
+            if math.abs(tr - ring.tr) > 0.004 then
+                ring.tr = tr
+                for i = 1, n do act[i].Transparency = tr end
+            end
+            if P.color ~= ring.col then
+                ring.col = P.color
+                for i = 1, n do act[i].Color = P.color end
+            end
+            local step = 2 * math.pi / n
+            local len = 2 * r * math.sin(step * 0.55 / 2)
+            if math.abs(len - ring.len) > 0.005 then
+                ring.len = len
+                local sz = Vector3.new(len, DASH_H, DASH_W)
+                for i = 1, n do act[i].Size = sz end
+            end
+            ring.spin = (ring.spin + dt * 0.3) % (2 * math.pi)
+            local c = hrp.Position - Vector3.new(0, hrp.Size.Y / 2 + hum.HipHeight - 0.2, 0)
+            for i = 1, n do
+                local ang = ring.spin + (i - 1) * step
+                local s, co = math.sin(ang), math.cos(ang)
+                -- X axis = tangent, Y = up, so each dash lies flat along the ring
+                cfs[i] = CFrame.fromMatrix(Vector3.new(c.X + co * r, c.Y, c.Z + s * r), Vector3.new(-s, 0, co), Vector3.yAxis)
+            end
+            if not pcall(workspace.BulkMoveTo, workspace, act, cfs, Enum.BulkMoveMode.FireCFrameChanged) then
+                for i = 1, n do act[i].CFrame = cfs[i] end
+            end
+        end)
+        if not okR and not ring.warned then
+            ring.warned = true
+            warn("[CUQY] garis zona parry error: " .. tostring(errR))
+        end
+    end))
+end parryInit() end
+do
+    -- Silent aim Twist of Fate: ganti aimDirection milik game (modul), tanpa hook remote
+    S.sa = {on = false, radius = 150, maxDist = 150, maxAngle = 180, flat = false, predict = false, circle = true, calls = 0, angleMode = true, fovAngle = 120, part = "Auto", tracer = true, thick = 2, speed = 800, drop = 0, aimMode = "Pas aiming", lastCall = 0}
+    local cSA = tSurv:Group("Silent aim (Twist of Fate)", 1)
+    local saLbl = cSA:Label("Status: OFF")
+    local pendingTxt
+    local function saSay(t) pendingTxt = t end
+    -- GUI cuma disentuh dari thread ini (thread game ga punya izin)
+    track(RS.Heartbeat:Connect(function()
+        if pendingTxt then saLbl.Text = pendingTxt pendingTxt = nil end
+    end))
+
+    local saGui = Instance.new("ScreenGui")
+    saGui.Name = "CUQYSAFov"
+    saGui.ResetOnSpawn = false
+    saGui.IgnoreGuiInset = true
+    saGui.DisplayOrder = 999
+    attach(saGui)
+    track({Disconnect = function() pcall(function() saGui:Destroy() end) end})
+    local ring = Instance.new("Frame")
+    ring.AnchorPoint = Vector2.new(0.5, 0.5)
+    ring.Position = UDim2.new(0.5, 0, 0.5, 0)
+    ring.BackgroundTransparency = 1
+    ring.Active = false
+    pcall(function() ring.Interactable = false end)
+    ring.Visible = false
+    ring.Parent = saGui
+    Instance.new("UICorner", ring).CornerRadius = UDim.new(1, 0)
+    local saStroke = Instance.new("UIStroke", ring)
+    saStroke.Color = Color3.new(1, 1, 1)
+    saStroke.Thickness = 1.5
+    saStroke.Transparency = 0.25
+    local function updRing()
+        ring.Size = UDim2.fromOffset(S.sa.radius * 2, S.sa.radius * 2)
+        ring.Visible = S.sa.on and S.sa.circle and not S.sa.angleMode
+    end
+
+    cSA:Toggle("SA_On", "Silent aim", false, function(v)
+        S.sa.on = v
+        if v and S.parry and S.parry.on and Reg.PAR_On then
+            Reg.PAR_On.set(false)
+            notify("Silent aim", "Auto parry dimatiin (item beda)")
+        end
+        saSay(v and "ON, nunggu tembakan" or "Status: OFF")
+        updRing()
+    end)
+    cSA:Slider("SA_Radius", "Ukuran lingkaran (px)", 40, 400, 150, 10, function(v) S.sa.radius = v updRing() end)
+    cSA:Toggle("SA_Circle", "Tampilkan lingkaran FOV", true, function(v) S.sa.circle = v updRing() end)
+    cSA:Slider("SA_Dist", "Jarak max killer", 20, 300, 150, 10, function(v) S.sa.maxDist = v end, "m")
+    cSA:Dropdown("SA_Area", "Area bidik", {"Sudut kamera", "Lingkaran layar"}, "Sudut kamera", function(v) S.sa.angleMode = v == "Sudut kamera" updRing() end)
+    cSA:Slider("SA_Angle", "Sudut bidik (derajat)", 20, 360, 120, 10, function(v) S.sa.fovAngle = v end)
+    cSA:Dropdown("SA_Part", "Bagian bidik", {"Auto", "Badan", "Kepala", "Lengan kanan (lama)"}, "Auto", function(v) S.sa.part = v end)
+    cSA:Toggle("SA_Tracer", "Garis tracer ke killer", true, function(v) S.sa.tracer = v end)
+    cSA:Slider("SA_TracerW", "Tebal garis tracer", 1, 6, 2, 1, function(v) S.sa.thick = v end)
+    local aimLbl, startAimLearn -- grup "Pistol kalibrasi" dihapus (rekam tombol aim, speed, gravitasi): aimLbl tetap nil, startAimLearn tetap kepake internal
+    cSA:Dropdown("SA_TracerMode", "Tracer muncul", {"Pas aiming", "Selalu"}, "Pas aiming", function(v) S.sa.aimMode = v end)
+
+    local function dot3(a, b) return a.X * b.X + a.Y * b.Y + a.Z * b.Z end
+    local saRay = RaycastParams.new()
+    saRay.FilterType = Enum.RaycastFilterType.Exclude
+    -- true kalau ga ada tembok/objek (bukan karakter) di antara origin dan pos
+    local function rayClear(origin, pos)
+        local ex = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p.Character then ex[#ex + 1] = p.Character end
+        end
+        saRay.FilterDescendantsInstances = ex
+        local ok, r = pcall(function() return workspace:Raycast(origin, pos - origin, saRay) end)
+        return not (ok and r ~= nil)
+    end
+    local PART_SETS = {
+        badan  = {"HumanoidRootPart", "UpperTorso", "Torso"},
+        kepala = {"Head"},
+        lengan = {"Right Arm", "RightUpperArm", "RightLowerArm", "RightHand"}, -- R6 / R15
+    }
+    local function firstPart(char, names)
+        for _, n in ipairs(names) do
+            local a = char:FindFirstChild(n)
+            if a and a:IsA("BasePart") then return a end
+        end
+    end
+    -- return part, nama bagian. Auto = badan -> kepala -> lengan, ambil yang pertama ga ketutup dari moncong (kalau semua ketutup: badan)
+    local function aimPart(char, hrp, origin)
+        local mode = S.sa.part
+        if mode == "Badan" then return firstPart(char, PART_SETS.badan) or hrp, "badan" end
+        if mode == "Kepala" then return firstPart(char, PART_SETS.kepala) or hrp, "kepala" end
+        if mode == "Lengan kanan (lama)" then return firstPart(char, PART_SETS.lengan) or hrp, "lengan" end
+        for _, key in ipairs({"badan", "kepala", "lengan"}) do
+            local pt = firstPart(char, PART_SETS[key])
+            if pt and (not origin or rayClear(origin, pt.Position)) then return pt, key end
+        end
+        return firstPart(char, PART_SETS.badan) or hrp, "badan"
+    end
+    local function muzzleInst()
+        local ch = lp.Character
+        local tof = ch and ch:FindFirstChild("Twist of Fate")
+        local arm = tof and tof:FindFirstChild("Right Arm")
+        local gun
+        if arm then
+            for _, c in ipairs(arm:GetChildren()) do
+                if c:IsA("Model") then gun = c break end
+            end
+        end
+        gun = gun or (ch and ch:FindFirstChild("gun", true))
+        if not gun then return nil end
+        for _, n in ipairs({"SmokePart", "barrel"}) do
+            local p = gun:FindFirstChild(n, true)
+            if p and p:IsA("BasePart") then return p end
+        end
+        return gun
+    end
+    local function instPos(i)
+        if not i then return nil end
+        if i:IsA("BasePart") then return i.Position end
+        local ok, pos = pcall(function() return i:GetPivot().Position end)
+        return ok and pos or nil
+    end
+    local function muzzlePos() return instPos(muzzleInst()) end
+    -- arah tembak buat kecepatan `speed` + gravitasi G (stud/dtk^2), sudut rendah. G = 0 -> lurus.
+    -- return arah, waktu terbang, reach (false = kejauhan, dipakai sudut jangkauan maksimal)
+    local function ballistic(origin, pos, speed, G)
+        local d = pos - origin
+        local dh = Vector3.new(d.X, 0, d.Z)
+        local D = dh.Magnitude
+        if G < 1e-3 or D < 0.01 then
+            if d.Magnitude < 0.01 then return nil end
+            return d.Unit, math.max(0.04, d.Magnitude / speed), true
+        end
+        local v2 = speed * speed
+        local disc = v2 * v2 - G * (G * D * D + 2 * d.Y * v2)
+        local th = math.atan((v2 - math.sqrt(math.max(disc, 0))) / (G * D))
+        local dir = (dh / D) * math.cos(th) + Vector3.new(0, math.sin(th), 0)
+        return dir, math.max(0.04, D / (speed * math.cos(th))), disc >= 0
+    end
+    S.ballistic = ballistic
+    local function leadPoint(part, origin)
+        local hrp = part.Parent and part.Parent:FindFirstChild("HumanoidRootPart")
+        local v = hrp and hrp.AssemblyLinearVelocity or Vector3.zero
+        local pos = part.Position
+        if v.Magnitude < 1 then return pos end
+        local t = (pos - origin).Magnitude / S.sa.speed
+        local p = pos
+        for _ = 1, 3 do
+            p = pos + v * t
+            t = (p - origin).Magnitude / S.sa.speed
+        end
+        return p
+    end
+    -- true kalau part masuk area bidik; angka kedua = jarak ke tengah (px atau derajat), dipakai buat milih yang paling dekat
+    local function inAim(cam, part, c)
+        if S.sa.angleMode then
+            local dir = part.Position - cam.CFrame.Position
+            if dir.Magnitude < 0.1 then return true, 0 end
+            local a = math.deg(math.acos(math.clamp(dot3(cam.CFrame.LookVector, dir.Unit), -1, 1)))
+            return a <= S.sa.fovAngle / 2, a
+        end
+        local v, on = cam:WorldToViewportPoint(part.Position)
+        if not (on and v.Z > 0) then return false end
+        local d = (Vector2.new(v.X, v.Y) - c).Magnitude
+        return d <= S.sa.radius, d
+    end
+    -- killer asli: Team "Killer" / atribut IsKiller, Role (sama kayak yang dipakai game).
+    -- getKillers() itu nebak longgar dari nama atribut apa aja, makanya survivor kadang ikut kebaca killer.
+    -- Deteksi longgar cuma jadi cadangan kalau yang ketat ga nemu siapa-siapa.
+    local function isKillerStrict(p)
+        if p.Team then
+            local t = p.Team.Name:lower()
+            if t:find("survivor", 1, true) then return false end
+            if t:find("killer", 1, true) or t:find("slasher", 1, true) then return true end
+        end
+        local ch = p.Character
+        if ch and (ch:GetAttribute("IsKiller") == true or ch:GetAttribute("Role") == "Killer") then return true end
+        return p:GetAttribute("IsKiller") == true or p:GetAttribute("Role") == "Killer"
+    end
+    local function strictKillers()
+        local list = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            local kc = p.Character
+            local kh = kc and kc:FindFirstChild("HumanoidRootPart")
+            if kh and isKillerStrict(p) then list[#list + 1] = {char = kc, hrp = kh} end
+        end
+        if #list > 0 then return list end
+        return getKillers()
+    end
+    S.strictKillers = strictKillers
+    -- killer harus ada di area bidik (sudut kamera atau lingkaran layar); yang paling dekat tengah dipilih
+    -- return part, {key, clear} atau nil, alasan
+    local function pickTarget(origin)
+        local cam = workspace.CurrentCamera
+        local myCh = lp.Character
+        local myHrp = myCh and myCh:FindFirstChild("HumanoidRootPart")
+        if not (cam and myHrp) then return nil, "kamera/karakter ga ada" end
+        origin = origin or myHrp.Position
+        local c = cam.ViewportSize / 2
+        local best, bestD, bestKey, any = nil, nil, nil, false
+        for _, k in ipairs(strictKillers()) do
+            if k.char ~= myCh then
+                any = true
+                local part, key = aimPart(k.char, k.hrp, origin)
+                if (part.Position - myHrp.Position).Magnitude <= S.sa.maxDist then
+                    local ok, d = inAim(cam, part, c)
+                    if ok and (not bestD or d < bestD) then best, bestD, bestKey = part, d, key end
+                end
+            end
+        end
+        if not best then return nil, any and "killer di luar area bidik/jarak" or "killer ga kedeteksi" end
+        return best, {key = bestKey, clear = rayClear(origin, best.Position)}
+    end
+    local function computeDir()
+        local origin = muzzlePos()
+        if not origin then
+            local h = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+            origin = h and h.Position
+        end
+        if not origin then return nil, nil, "asal arah ga ketemu" end
+        local part, info = pickTarget(origin)
+        if not part then return nil, nil, info end
+        local d
+        if S.sa.drop > 0 and not S.sa.flat then
+            -- peluru melengkung: sudut dihitung dari kecepatan + gravitasi, target diprediksi di titik jatuh (gerak horizontal aja)
+            local hrp = part.Parent and part.Parent:FindFirstChild("HumanoidRootPart")
+            local v = (S.sa.predict and hrp) and hrp.AssemblyLinearVelocity or Vector3.zero
+            v = Vector3.new(v.X, 0, v.Z)
+            local speed, G = S.sa.speed, workspace.Gravity * S.sa.drop
+            local t = (part.Position - origin).Magnitude / speed
+            local dir
+            for _ = 1, 4 do
+                dir, t = ballistic(origin, part.Position + v * t, speed, G)
+                if not dir then return nil, nil, "arah ga kehitung" end
+            end
+            d = dir
+        else
+            local tp = S.sa.predict and leadPoint(part, origin) or part.Position
+            d = tp - origin
+            if S.sa.flat then d = Vector3.new(d.X, 0, d.Z) end
+        end
+        if d.Magnitude < 0.01 then return nil, nil, "arah nol" end
+        local nm = part.Parent and part.Parent.Name or "?"
+        return d.Unit, nm .. " [" .. info.key .. (info.clear and ", ga ketutup" or ", ketutup") .. "]", nil
+    end
+
+    -- ===== deteksi lagi aiming (buat tracer): tombol aim direkam sekali, terus dilacak ditahan/lepas =====
+    local AFILE = BASE .. "pistolaim.txt"
+    local aimLearn, aimLearning, aimDown = nil, false, {}
+    if isfile and readfile then
+        local okF, has = pcall(isfile, AFILE)
+        if okF and has then
+            local okR, t = pcall(readfile, AFILE)
+            if okR and type(t) == "string" and t ~= "" then aimLearn = t end
+        end
+    end
+    if aimLearn and aimLbl then aimLbl.Text = "Tombol aim: " .. aimLearn end
+    local function aimPressed(id)
+        if aimLearning then
+            aimLearning = false
+            aimLearn = id
+            if writefile then pcall(writefile, AFILE, id) end
+            notify("Silent aim", "Tombol aim direkam: " .. id)
+            if aimLbl then aimLbl.Text = "Tombol aim: " .. id end
+            return
+        end
+        aimDown[id] = true
+    end
+    S.onBtn = function(id, down)
+        if down then aimPressed(id) else aimDown[id] = nil end
+    end
+    local function uisId(i)
+        local t = i.UserInputType
+        if t == Enum.UserInputType.Keyboard or t == Enum.UserInputType.Gamepad1 then return "uis:" .. i.KeyCode.Name end
+        if t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.MouseButton2 or t == Enum.UserInputType.MouseButton3 then return "uis:" .. t.Name end
+        return nil
+    end
+    track(UIS.InputBegan:Connect(function(i) local id = uisId(i) if id then aimPressed(id) end end))
+    track(UIS.InputEnded:Connect(function(i) local id = uisId(i) if id then aimDown[id] = nil end end))
+    startAimLearn = function()
+        aimLearning = true
+        notify("Silent aim", "Sekarang tekan tombol aim pistol sekali")
+        if aimLbl then aimLbl.Text = "Tombol aim: nunggu kamu nekan..." end
+    end
+    S.aimForget = function()
+        aimLearn, aimLearning = nil, false
+        if delfile then pcall(delfile, AFILE) end
+        if aimLbl then aimLbl.Text = "Tombol aim: belum direkam (tracer pakai tebakan)" end
+    end
+    -- belum direkam: tebak dari atribut karakter yang namanya ada "aim" (true), atau aimDirection baru aja dipanggil game
+    local aimAttrT, aimAttrV = 0, false
+    local function isAiming()
+        if S.sa.aimMode == "Selalu" then return true end
+        local ah = S.aimHold
+        if ah then
+            local ch = lp.Character
+            return ah.on and ch ~= nil and ch:FindFirstChild("Twist of Fate") ~= nil
+        end
+        if aimLearn then return aimDown[aimLearn] == true end
+        local now = os.clock()
+        if now - aimAttrT > 0.15 then
+            aimAttrT, aimAttrV = now, false
+            -- HP: tombol Survivor-mob.Controls.Gui-mob.cancelaim (hidden normal) muncul pas lagi aim. Dari scan tombol HP; belum dikonfirmasi pas megang TOF
+            pcall(function()
+                local g = pg:FindFirstChild("Survivor-mob")
+                local gm = g and g:FindFirstChild("Controls")
+                gm = gm and gm:FindFirstChild("Gui-mob")
+                local ca = gm and gm:FindFirstChild("cancelaim")
+                if g and g.Enabled and gm.Visible and ca and ca.Visible then aimAttrV = true end
+            end)
+            local ch = lp.Character
+            if ch then
+                for k, v in pairs(ch:GetAttributes()) do
+                    if v == true and k:lower():find("aim", 1, true) then aimAttrV = true break end
+                end
+            end
+        end
+        if aimAttrV then return true end
+        return now - (S.sa.lastCall or 0) < 0.35
+    end
+
+    -- Tracer: garis dari moncong pistol ke killer. Ijo = ga ketutup (siap tembak), merah = ketutup tembok/objek.
+    -- Muncul cuma kalau killer ada di area bidik + jarak (aturan yang sama kayak silent aim).
+    local tracer = Instance.new("Frame")
+    tracer.AnchorPoint = Vector2.new(0.5, 0.5)
+    tracer.BorderSizePixel = 0
+    tracer.BackgroundTransparency = 0.15
+    tracer.Active = false
+    pcall(function() tracer.Interactable = false end)
+    tracer.Visible = false
+    tracer.Parent = saGui
+    local COL_OK, COL_BLOCK = Color3.fromRGB(0, 255, 80), Color3.fromRGB(255, 50, 50)
+    local trPart, trClear, trSrc, trT = nil, false, nil, 0
+    track(RS.RenderStepped:Connect(function(dt)
+        local cam = workspace.CurrentCamera
+        if not (running and S.sa.on and S.sa.tracer and cam and S.awake("tof") and isAiming()) then
+            if tracer.Visible then tracer.Visible = false end
+            return
+        end
+        trT = trT + dt
+        if trT >= 0.05 then -- pilih target + raycast 20x/dtk, gambar garis tiap frame
+            trT = 0
+            trSrc = muzzleInst()
+            local origin = instPos(trSrc)
+            if not origin then
+                local h = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+                origin = h and h.Position
+            end
+            trPart = nil
+            if origin then
+                local ok, part, info = pcall(pickTarget, origin)
+                if ok and part and info then trPart, trClear = part, info.clear end
+            end
+        end
+        if not (trPart and trPart.Parent) then tracer.Visible = false return end
+        local ev = cam:WorldToViewportPoint(trPart.Position)
+        if ev.Z <= 0 then tracer.Visible = false return end
+        local a
+        if trSrc and trSrc.Parent then
+            local sp = instPos(trSrc)
+            if sp then
+                local sv = cam:WorldToViewportPoint(sp)
+                if sv.Z > 0 then a = Vector2.new(sv.X, sv.Y) end
+            end
+        end
+        a = a or Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y)
+        local b = Vector2.new(ev.X, ev.Y)
+        local d = b - a
+        local len = d.Magnitude
+        if len < 2 then tracer.Visible = false return end
+        tracer.Position = UDim2.fromOffset((a.X + b.X) / 2, (a.Y + b.Y) / 2)
+        tracer.Size = UDim2.fromOffset(len, S.sa.thick)
+        tracer.Rotation = math.deg(math.atan2(d.Y, d.X))
+        tracer.BackgroundColor3 = trClear and COL_OK or COL_BLOCK
+        tracer.Visible = true
+    end))
+
+    -- pasang ke modul pistol; dicoba terus tiap 2 detik (modul baru ada setelah masuk match / ronde ganti)
+    local patched = {}
+    local function makeWrapper(orig)
+        return function(...)
+            S.sa.calls = S.sa.calls + 1
+            S.sa.lastCall = os.clock()
+            if not (running and S.sa.on and S.awake("tof")) then return orig(...) end
+            local r = table.pack(orig(...))
+            local okC, d, who, why = pcall(computeDir)
+            local o = r[1]
+            if okC and d and typeof(o) == "Vector3" and o.Magnitude > 0.01 then
+                local ang = math.deg(math.acos(math.clamp(dot3(o, d) / o.Magnitude, -1, 1)))
+                if ang <= S.sa.maxAngle then
+                    saSay(("Diarahin ke %s (geser %d derajat) [dipanggil %dx]"):format(tostring(who), math.floor(ang), S.sa.calls))
+                    return d
+                end
+                saSay("Lolos asli: geser " .. math.floor(ang) .. " derajat > batas [dipanggil " .. S.sa.calls .. "x]")
+            else
+                saSay("Lolos asli: " .. tostring(okC and (why or ("arah asli bukan Vector3: " .. typeof(o))) or d) .. " [dipanggil " .. S.sa.calls .. "x]")
+            end
+            return table.unpack(r, 1, r.n)
+        end
+    end
+    local function install()
+        local m = game:GetService("ReplicatedStorage"):FindFirstChild("Modules")
+        m = m and m:FindFirstChild("Items")
+        m = m and m:FindFirstChild("TwistOfFate")
+        m = m and m:FindFirstChild("TwistoffateEffects")
+        if not m then return false, "modul pistol belum ada (masuk match dulu)" end
+        local ok, mod = pcall(require, m)
+        if not ok or type(mod) ~= "table" or type(mod.aimDirection) ~= "function" then return false, "aimDirection ga ada" end
+        local rec = patched[mod]
+        if rec and mod.aimDirection == rec.wrapper then return true end
+        local orig = mod.aimDirection
+        local w = makeWrapper(orig)
+        patched[mod] = {orig = orig, wrapper = w}
+        mod.aimDirection = w
+        return true, "baru"
+    end
+    task.spawn(function()
+        local was = false
+        while running do
+            local ok, a, b = pcall(install)
+            if ok and a then
+                if b == "baru" or not was then
+                    saSay(S.sa.on and "ON, nunggu tembakan" or "Status: OFF (modul pistol kepasang)")
+                end
+                was = true
+            else
+                was = false
+                saSay("Menunggu modul pistol: " .. tostring(ok and b or a))
+            end
+            task.wait(2)
+        end
+    end)
+    S.saRestore = function()
+        for mod, rec in pairs(patched) do
+            pcall(function() if mod.aimDirection == rec.wrapper then mod.aimDirection = rec.orig end end)
+        end
+    end
+end
+xpcall(function()
+    -- ===== Fast Vault (diadaptasi dari HANX) =====
+    -- Hook SurvivorAnimationsController: _onVaultAnimation (Fast Vault) dan _validateFastVault (Perfect Vault).
+    -- Hasil decompile modul (2026-11-26): _onVaultAnimation manggil _validateFastVault(part, sprinting) -> kalau true, tier "fast" dan animasi
+    -- RunningVaultAnimation/RunningVaultAnimation2 (lompat parkour) + fastvault:FireServer; kalau false, WalkingVaultAnimation. Keputusan dihitung di client
+    -- dari kecepatan/arah/riwayat lari. _isFacingStraightEnough ga pernah dipanggil siapa pun di modul itu, jadi hook-nya dibuang.
+    -- Remote Window.fastvault ada (scan 2026-11-25). Server punya jalur VaultReject, jadi server bisa nolak; Perfect Vault versi _validateFastVault belum dites di game.
+    local FV = {on = false, perfect = false, hooked = false, mod = nil, remote = nil, wrapV = nil, origV = nil, wrapVal = nil, origVal = nil}
+    S.fv = FV
+    -- tSurv bisa nil di sebagian executor (limit local/upvalue), jadi cari ulang lewat tabList
+    local svTab = tSurv
+    if not svTab then
+        for _, t in ipairs(tabList) do if t.name == "Survivor" then svTab = t break end end
+    end
+    if not svTab then error("tab Survivor ga ketemu") end
+    local cFV = svTab:Group("Movement", 2)
+    local fvLbl = cFV:Label("Status: nunggu modul vault...")
+    cFV:Toggle("FV_On", "Fast Vault", false, function(v) FV.on = v end)
+    -- Perfect Vault: paksa _validateFastVault = true ("ready") biar game sendiri milih tier fast + animasi lompat parkour, walau lagi diem/jalan
+    cFV:Toggle("FV_Perfect", "Perfect Vault (lompat)", false, function(v) FV.perfect = v end)
+
+    task.spawn(function()
+        local rs = game:GetService("ReplicatedStorage")
+        local ok, mod = pcall(function()
+            return require(rs:WaitForChild("Modules", 10):WaitForChild("Survivors", 10):WaitForChild("SurvivorAnimationsController", 10))
+        end)
+        if not running then return end
+        if not ok or type(mod) ~= "table" or type(mod._onVaultAnimation) ~= "function" then
+            fvLbl.Text = "Status: modul vault ga ketemu"
+            return
+        end
+        local rem
+        pcall(function()
+            rem = rs:WaitForChild("Remotes", 10):WaitForChild("Window", 5):WaitForChild("fastvault", 5)
+        end)
+        FV.mod, FV.remote = mod, rem
+        FV.origV = mod._onVaultAnimation
+        if type(mod._validateFastVault) == "function" then
+            FV.origVal = mod._validateFastVault
+            FV.wrapVal = function(self, ...)
+                local ok, reason, extra = FV.origVal(self, ...)
+                if FV.perfect and not ok then return true, "ready", extra end
+                return ok, reason, extra
+            end
+        end
+
+        FV.wrapV = function(self, part, flag, arg)
+            if not (FV.on or FV.perfect) then return FV.origV(self, part, flag, arg) end
+            if self.isVaulting then return end
+            if self.isSlidingPallet ~= nil then self.isSlidingPallet = false end
+            if self.character then
+                pcall(function() self.character:SetAttribute("vaultspeed", FV.perfect and 1 or 2.0) end)
+            end
+            local res = table.pack(pcall(FV.origV, self, part, true, arg))
+            if not res[1] then
+                if self.character then
+                    pcall(function() self.character:SetAttribute("vaultspeed", 1) end)
+                end
+                return
+            end
+            task.delay(0.15, function()
+                if FV.perfect then return end -- perfect: biarin animasi lompat asli selesai, ga di-cut/teleport
+                if not self.isVaulting then return end
+                if self.activeVaultTrack then
+                    pcall(function() self.activeVaultTrack:Stop() end)
+                end
+                if self.humanoidRootPart and typeof(part) == "Instance" and part:IsA("BasePart") then
+                    pcall(function() self.humanoidRootPart.CFrame = part.CFrame * CFrame.new(0, 2, -1) end)
+                end
+                if self.VaultCompleteEvent then
+                    pcall(function() self.VaultCompleteEvent:FireServer(part, false, arg, self.character) end) -- arg ke-2 asli = false (8/8 di log spy)
+                end
+                self.isVaulting = false
+                if self.humanoid then
+                    pcall(function() self.humanoid.AutoRotate = true end)
+                end
+                if type(self._finishVaultOrSlideSpeed) == "function" then
+                    pcall(function() self:_finishVaultOrSlideSpeed(true) end)
+                end
+                if type(self._checkConditions) == "function" then
+                    pcall(function() self:_checkConditions() end)
+                end
+            end)
+            task.delay(1.0, function()
+                if self.character then
+                    pcall(function() self.character:SetAttribute("vaultspeed", 1) end)
+                end
+            end)
+            return table.unpack(res, 2, res.n)
+        end
+
+        mod._onVaultAnimation = FV.wrapV
+        if FV.wrapVal then mod._validateFastVault = FV.wrapVal end
+        FV.hooked = true
+        fvLbl.Text = rem and "Status: siap" or "Status: siap, tapi remote fastvault ga ketemu"
+        if not FV.wrapVal then fvLbl.Text = "Status: siap, tapi _validateFastVault ga ketemu (Perfect Vault ga jalan)" end
+        -- server punya jalur Commit/Reject buat vault (Remotes.Window.VaultReject). Hitung penolakan pas Fast Vault nyala biar user tau kalau server nolak
+        pcall(function()
+            local rej = rs.Remotes.Window:FindFirstChild("VaultReject")
+            if not rej then return end
+            FV.rej, FV.rejT = 0, 0
+            track(rej.OnClientEvent:Connect(function()
+                if not (FV.on or FV.perfect) then return end
+                local now = os.clock()
+                if now - FV.rejT > 10 then FV.rej = 0 end
+                FV.rejT, FV.rej = now, FV.rej + 1
+                if FV.rej == 3 then
+                    notify("Fast Vault", "Server nolak vault 3x dalam 10 detik (kemungkinan kena validasi server)")
+                    fvLbl.Text = "Status: siap, tapi server nolak vault"
+                end
+            end))
+        end)
+
+        -- dulu: fastvault dikirim tiap 0.5 dtk selama fitur nyala. Log spy: game aslinya cuma ngirim fastvault(player) 1x di tengah vault mode "fast",
+        -- ga pernah pakai timer. Spam di luar alur itu dibuang; modul yang di-hook bikin game sendiri yang ngirim pas vault.
+    end)
+
+    S.fvRestore = function()
+        FV.on, FV.perfect = false, false
+        if FV.mod then
+            if FV.wrapVal and FV.mod._validateFastVault == FV.wrapVal then FV.mod._validateFastVault = FV.origVal end
+            if FV.mod._onVaultAnimation == FV.wrapV then FV.mod._onVaultAnimation = FV.origV end
+        end
+    end
+end, function(e) warn("[CUQY] Fast Vault gagal dipasang: " .. tostring(e)) end)
+end
+do
+local AL2 = {}
+do
+    local Terrain = workspace:FindFirstChildOfClass("Terrain")
+    local flags = S.al
+    local orig = setmetatable({}, {__mode = "k"})
+    local held = {sky = {}, surf = {}}
+    local charSet = setmetatable({}, {__mode = "k"})
+    local gsave = {}
+    local sweepId = 0
+    local WHITE3 = Color3.new(1, 1, 1)
+    local SMOOTH = Enum.Material.SmoothPlastic
+    local VEG_GRASS = {"grass", "rumput", "weed", "fern", "flower", "bunga"}
+    local VEG_TREE = {"tree", "leaf", "leaves", "foliage", "bush", "pohon", "daun", "palm", "branch", "canopy", "shrub", "hedge"}
+    local MATS = {}
+    if Terrain then
+        for _, m in ipairs(Enum.Material:GetEnumItems()) do
+            if m ~= Enum.Material.Air and m ~= Enum.Material.Water then
+                local ok = pcall(function() return Terrain:GetMaterialColor(m) end)
+                if ok then MATS[#MATS + 1] = m end
+            end
+        end
+    end
+    local function anyOn()
+        return flags.sky or flags.tex or flags.white or flags.grass or flags.trees or flags.lights or flags.perf
+    end
+    local function skip(i)
+        local p = i
+        while p and p ~= workspace do
+            if charSet[p] or p == espFolder or p == coneFolder then return true end
+            p = p.Parent
+        end
+        local cam = workspace.CurrentCamera
+        return cam ~= nil and i:IsDescendantOf(cam)
+    end
+    local function save(i, prop)
+        local o = orig[i]
+        if not o then o = {} orig[i] = o end
+        if o[prop] == nil then o[prop] = i[prop] end
+    end
+    local function nameHas(n, list)
+        n = string.lower(n)
+        for _, w in ipairs(list) do
+            if string.find(n, "%f[%a]" .. w) then return true end
+        end
+        return false
+    end
+    local function vegMatch(i, list)
+        local p, depth = i, 0
+        while p and p ~= workspace and depth < 4 do
+            if nameHas(p.Name, list) then return true end
+            p = p.Parent
+            depth = depth + 1
+        end
+        return false
+    end
+    local function applyOne(i)
+        if not anyOn() then return end
+        local cn = i.ClassName
+        if cn == "Sky" or cn == "Atmosphere" or cn == "Clouds" then
+            if flags.sky and i.Name ~= "CUQYBlankSky" then
+                held.sky[#held.sky + 1] = {inst = i, parent = i.Parent}
+                i.Parent = nil
+            end
+            return
+        end
+        if i:IsA("BasePart") then
+            if i == Terrain then return end
+            if not (flags.white or flags.perf or flags.tex or flags.grass or flags.trees) then return end
+            if skip(i) then return end
+            if flags.white and (i.Color ~= WHITE3 or i.Material ~= SMOOTH or i.Reflectance ~= 0 or i.MaterialVariant ~= "") then
+                save(i, "Color") save(i, "Material") save(i, "Reflectance") save(i, "MaterialVariant")
+                i.MaterialVariant = ""
+                i.Color = WHITE3
+                i.Material = SMOOTH
+                i.Reflectance = 0
+            end
+            local hide = (flags.grass and vegMatch(i, VEG_GRASS)) or (flags.trees and vegMatch(i, VEG_TREE))
+            if hide then save(i, "Transparency") i.Transparency = 1 end
+            if flags.perf or hide then save(i, "CastShadow") i.CastShadow = false end
+            if flags.perf and i:IsA("MeshPart") then
+                save(i, "RenderFidelity")
+                i.RenderFidelity = Enum.RenderFidelity.Performance
+            end
+            if (flags.tex or flags.white) and i:IsA("MeshPart") and i.TextureID ~= "" then
+                save(i, "TextureID")
+                i.TextureID = ""
+            end
+        elseif i:IsA("Decal") then
+            if (flags.tex or flags.white) and not skip(i) then save(i, "Transparency") i.Transparency = 1 end
+        elseif cn == "SurfaceAppearance" then
+            if (flags.tex or flags.white) and not skip(i) then
+                held.surf[#held.surf + 1] = {inst = i, parent = i.Parent}
+                i.Parent = nil
+            end
+        elseif cn == "SpecialMesh" then
+            if (flags.tex or flags.white) and not skip(i) then
+                if i.TextureId ~= "" then save(i, "TextureId") i.TextureId = "" end
+                if flags.white and i.VertexColor ~= Vector3.new(1, 1, 1) then save(i, "VertexColor") i.VertexColor = Vector3.new(1, 1, 1) end
+            end
+        elseif cn == "PointLight" or cn == "SpotLight" or cn == "SurfaceLight" then
+            if flags.lights and i.Enabled and not skip(i) then save(i, "Enabled") i.Enabled = false end
+        end
+    end
+    local function restoreProps(props, filter)
+        local list = {}
+        for inst in pairs(orig) do list[#list + 1] = inst end
+        task.spawn(function()
+            for idx, inst in ipairs(list) do
+                local o = orig[inst]
+                if o and inst.Parent and (not filter or filter(inst)) then
+                    for _, pr in ipairs(props) do
+                        if o[pr] ~= nil then
+                            pcall(function() inst[pr] = o[pr] end)
+                            o[pr] = nil
+                        end
+                    end
+                end
+                if idx % 400 == 0 then task.wait() end
+            end
+        end)
+    end
+    local function heldRestore(kind)
+        local list = held[kind]
+        held[kind] = {}
+        for _, h in ipairs(list) do
+            if h.parent and h.parent.Parent then pcall(function() h.inst.Parent = h.parent end) end
+        end
+    end
+    local function restoreTex()
+        restoreProps({"TextureID", "TextureId", "VertexColor"})
+        restoreProps({"Transparency"}, function(i) return i:IsA("Decal") end)
+        heldRestore("surf")
+    end
+    local WATER = {"WaterWaveSize", "WaterWaveSpeed", "WaterReflectance"}
+    local function applyGlobal()
+        if Terrain then
+            if flags.grass then
+                if gsave.decor == nil then pcall(function() gsave.decor = Terrain.Decoration end) end
+                pcall(function() Terrain.Decoration = false end)
+                pcall(function() if sethiddenproperty then sethiddenproperty(Terrain, "Decoration", false) end end)
+            elseif gsave.decor ~= nil then
+                local d = gsave.decor
+                gsave.decor = nil
+                pcall(function() Terrain.Decoration = d end)
+            end
+            if flags.white then
+                if not gsave.tcol then
+                    gsave.tcol = {}
+                    for _, m in ipairs(MATS) do pcall(function() gsave.tcol[m] = Terrain:GetMaterialColor(m) end) end
+                end
+                for _, m in ipairs(MATS) do pcall(function() Terrain:SetMaterialColor(m, WHITE3) end) end
+            elseif gsave.tcol then
+                local t = gsave.tcol
+                gsave.tcol = nil
+                for m, c in pairs(t) do pcall(function() Terrain:SetMaterialColor(m, c) end) end
+            end
+            if flags.white then
+                if gsave.wcol == nil then pcall(function() gsave.wcol = Terrain.WaterColor end) end
+                pcall(function() Terrain.WaterColor = WHITE3 end)
+            elseif gsave.wcol ~= nil then
+                local w = gsave.wcol
+                gsave.wcol = nil
+                pcall(function() Terrain.WaterColor = w end)
+            end
+            if flags.perf then
+                if not gsave.water then
+                    gsave.water = {}
+                    for _, pr in ipairs(WATER) do pcall(function() gsave.water[pr] = Terrain[pr] end) end
+                end
+                for _, pr in ipairs(WATER) do pcall(function() Terrain[pr] = 0 end) end
+            elseif gsave.water then
+                local w = gsave.water
+                gsave.water = nil
+                for pr, v in pairs(w) do pcall(function() Terrain[pr] = v end) end
+            end
+        end
+        if flags.white then
+            if not gsave.lt then
+                gsave.lt = {top = Lighting.ColorShift_Top, bot = Lighting.ColorShift_Bottom}
+            end
+            pcall(function()
+                Lighting.ColorShift_Top = Color3.new(0, 0, 0)
+                Lighting.ColorShift_Bottom = Color3.new(0, 0, 0)
+            end)
+        elseif gsave.lt then
+            local l = gsave.lt
+            gsave.lt = nil
+            pcall(function()
+                Lighting.ColorShift_Top, Lighting.ColorShift_Bottom = l.top, l.bot
+            end)
+        end
+        if flags.sky then
+            if not (gsave.blank and gsave.blank.Parent) then
+                pcall(function()
+                    local sk = Instance.new("Sky")
+                    sk.Name = "CUQYBlankSky"
+                    sk.SkyboxBk, sk.SkyboxDn, sk.SkyboxFt, sk.SkyboxLf, sk.SkyboxRt, sk.SkyboxUp = "", "", "", "", "", ""
+                    sk.StarCount = 0
+                    sk.CelestialBodiesShown = false
+                    sk.Parent = Lighting
+                    gsave.blank = sk
+                end)
+            end
+        elseif gsave.blank then
+            pcall(function() gsave.blank:Destroy() end)
+            gsave.blank = nil
+        end
+    end
+    local function sweepAll()
+        sweepId = sweepId + 1
+        local my = sweepId
+        task.spawn(function()
+            for _, i in ipairs(Lighting:GetDescendants()) do pcall(applyOne, i) end
+            local list = workspace:GetDescendants()
+            for idx, i in ipairs(list) do
+                if not running or sweepId ~= my then return end
+                pcall(applyOne, i)
+                if idx % 400 == 0 then task.wait() end
+            end
+        end)
+    end
+    function AL2.set(name, v)
+        flags[name] = v and true or false
+        if v then
+            applyGlobal()
+            sweepAll()
+            return
+        end
+        if name == "white" then
+            restoreProps({"Color", "Material", "Reflectance", "MaterialVariant"}, function(i) return i:IsA("BasePart") end)
+            if not flags.tex then restoreTex() end
+        elseif name == "perf" then
+            restoreProps({"RenderFidelity"})
+            if not (flags.grass or flags.trees) then restoreProps({"CastShadow"}) end
+        elseif name == "tex" then
+            if not flags.white then restoreTex() end
+        elseif name == "grass" or name == "trees" then
+            restoreProps({"Transparency"}, function(i) return i:IsA("BasePart") end)
+            if not flags.perf then restoreProps({"CastShadow"}) end
+        elseif name == "lights" then
+            restoreProps({"Enabled"}, function(i) return string.find(i.ClassName, "Light") ~= nil end)
+        elseif name == "sky" then
+            heldRestore("sky")
+        end
+        applyGlobal()
+        if flags.grass or flags.trees or flags.perf or flags.white or flags.tex or flags.lights then task.delay(1.5, sweepAll) end
+    end
+    function AL2.restoreAll()
+        for _, n in ipairs({"sky", "tex", "white", "grass", "trees", "lights", "perf"}) do
+            if flags[n] then AL2.set(n, false) end
+        end
+        if AL2.fpsChanged and setfpscap then pcall(setfpscap, AL2.fpsOrig or 60) AL2.fpsChanged = false end
+    end
+    track(workspace.DescendantAdded:Connect(function(i)
+        if anyOn() then
+            local t0 = RS.prof.on and os.clock()
+            pcall(applyOne, i)
+            if t0 then RS.prof.add("AntiLag applyOne", t0) end
+        end
+    end))
+    track(Lighting.DescendantAdded:Connect(function(i) if flags.sky then pcall(applyOne, i) end end))
+    local function onChar(c)
+        charSet[c] = true
+        task.defer(function()
+            for _, i in ipairs(c:GetDescendants()) do
+                local o = orig[i]
+                if o then
+                    for pr, v in pairs(o) do pcall(function() i[pr] = v end) end
+                    orig[i] = nil
+                end
+            end
+        end)
+    end
+    for _, pl in ipairs(Players:GetPlayers()) do
+        track(pl.CharacterAdded:Connect(onChar))
+        if pl.Character then charSet[pl.Character] = true end
+    end
+    track(Players.PlayerAdded:Connect(function(pl) track(pl.CharacterAdded:Connect(onChar)) end))
+    task.spawn(function()
+        local n = 0
+        while running do
+            task.wait(2)
+            n = n + 1
+            if flags.sky then
+                for _, c in ipairs(Lighting:GetChildren()) do pcall(applyOne, c) end
+                pcall(applyGlobal)
+            end
+            if n % 4 == 0 and (flags.white or flags.lights) then sweepAll() end
+        end
+    end)
+end
+local cView = tMisc:Group("View", 1)
+cView:Toggle("FOV_On", "Custom FOV", false, function(v)
+    S.fov.on = v
+    if not v and S.fov.orig then
+        local o = S.fov.orig
+        S.fov.orig = nil
+        pcall(function() workspace.CurrentCamera.FieldOfView = o end)
+    end
+end)
+cView:Slider("FOV_Val", "FOV", 30, 120, 70, 1, function(v) S.fov.val = v end)
+cView:Toggle("AR_On", "Rasio layar custom", false, function(v) S.ar.on = v end)
+cView:Slider("AR_Val", "Rasio layar", 0.3, 1.5, 0.75, 0.05, function(v) S.ar.ratio = v end)
+cView:Dropdown("AR_Tpl", "Template rasio", {"Pilih template", "Normal (1.00)", "Stretch ringan (0.85)", "4:3 stretch (0.75)", "Stretch sedang (0.65)", "Stretch berat (0.55)", "Gepeng banget (0.45)", "Tinggi / renggang (1.25)"}, "Pilih template", function(v)
+    local n = tonumber(string.match(tostring(v), "%(([%d%.]+)%)"))
+    local r = Reg["AR_Val"]
+    if n and r then r.set(n) end
+end)
+Reg["AR_Tpl"] = nil
+local cLight = tMisc:Group("Fullbright", 1)
+cLight:Toggle("FB_On", "Fullbright", false, function(v) S.fb.on = v if v then fbSave() else fbRestore() end end)
+cLight:Slider("FB_Bright", "Brightness", 1, 5, 2, 1, function(v) S.fb.bright = v end)
+local cAL = tMisc:Group("Anti lag: efek", 2)
+local cAM = tMisc:Group("Anti lag: map", 2)
+do
+    -- Mode hemat lag: satu tap nyalain semua anti lag (efek + map) dan ngurangin beban ESP/cone. Dimatiin = balik ke setelan sebelumnya. Ga disimpan ke config.
+    local LITE_IDS = {"AL_Particles", "AL_PostFX", "AL_Shadows", "AL_Quality", "AL_Sky", "AL_Tex", "AL_White", "AL_Grass", "AL_Trees", "AL_Lights", "AL_Perf",
+        "ESP_Rate", "ESP_HLMax", "ESP_Outline", "ESP_ObjDist", "ESP_TextDist", "Cone_On"}
+    local LITE_SET = {ESP_Rate = 600, ESP_HLMax = 3, ESP_Outline = false, ESP_ObjDist = false, ESP_TextDist = 100, Cone_On = false}
+    local saved
+    cAL:Toggle("LITE_On", "MODE HEMAT LAG (satu tap)", false, function(v)
+        if v then
+            if saved then return end
+            saved = {}
+            for _, id in ipairs(LITE_IDS) do
+                local r = Reg[id]
+                if r then
+                    local old = r.get()
+                    saved[id] = old
+                    local nv = LITE_SET[id]
+                    if nv == nil then nv = true end
+                    -- slider yang udah lebih ringan dari target dibiarin
+                    if id == "ESP_Rate" and type(old) == "number" and old > nv then nv = old end
+                    if id == "ESP_HLMax" and type(old) == "number" and old < nv then nv = old end
+                    if id == "ESP_TextDist" and type(old) == "number" and old > 0 and old < nv then nv = old end
+                    r.set(nv)
+                end
+            end
+            notify("Mode hemat", "nyala: efek + map diringanin, ESP dikurangin")
+        elseif saved then
+            for id, val in pairs(saved) do
+                local r = Reg[id]
+                if r then r.set(val) end
+            end
+            saved = nil
+            notify("Mode hemat", "mati, setelan balik ke sebelumnya")
+        end
+    end)
+    Reg["LITE_On"] = nil
+end
+cAL:Toggle("AL_Particles", "Matiin partikel / api", false,
+    function(v) S.al.particles = v if v then particlesScan() else particlesRestore() end end)
+cAL:Toggle("AL_PostFX", "Matiin bloom / blur / DOF", false,
+    function(v) S.al.post = v if v then postSweep() else postRestore() end end)
+cAL:Toggle("AL_Shadows", "Matiin shadow", false,
+    function(v) S.al.shadows = v if v then shadowsSave() else shadowsRestore() end end)
+cAL:Toggle("AL_Quality", "Render quality terendah", false, function(v) S.al.quality = v setQuality(v) end)
+cAM:Toggle("AL_Sky", "Hapus skybox & awan", false, function(v) AL2.set("sky", v) end)
+cAM:Toggle("AL_Tex", "Hapus tekstur", false, function(v) AL2.set("tex", v) end)
+cAM:Toggle("AL_White", "Semua putih (non-player)", false, function(v) AL2.set("white", v) end)
+cAM:Toggle("AL_Grass", "Hapus rumput", false, function(v) AL2.set("grass", v) end)
+cAM:Toggle("AL_Trees", "Hapus pohon & daun", false, function(v) AL2.set("trees", v) end)
+cAM:Toggle("AL_Lights", "Matiin lampu", false, function(v) AL2.set("lights", v) end)
+cAM:Toggle("AL_Perf", "Ringanin part & air", false, function(v) AL2.set("perf", v) end)
+cAL:Slider("AL_FPS", "FPS cap (0 = jangan ubah)", 0, 240, 0, 10, function(v)
+    if v > 0 and setfpscap then
+        if not AL2.fpsChanged then
+            AL2.fpsOrig = nil
+            if getfpscap then
+                local okc, cur = pcall(getfpscap)
+                if okc and type(cur) == "number" and cur > 0 then AL2.fpsOrig = cur end
+            end
+        end
+        AL2.fpsChanged = true
+        pcall(setfpscap, v)
+    elseif v == 0 and AL2.fpsChanged and setfpscap then
+        AL2.fpsChanged = false
+        pcall(setfpscap, AL2.fpsOrig or 60)
+    end
+end)
+local AL_IDS = {"AL_Particles", "AL_PostFX", "AL_Shadows", "AL_Quality", "AL_Sky", "AL_Tex", "AL_White", "AL_Grass", "AL_Trees", "AL_Lights", "AL_Perf"}
+cAM:Button("SUPER ANTI LAG: semua", function()
+    for _, id in ipairs(AL_IDS) do local r = Reg[id] if r then r.set(true) end end
+    notify("Anti lag", "Semua nyala")
+end)
+cAM:Button("Matiin semua anti lag", function()
+    for _, id in ipairs(AL_IDS) do local r = Reg[id] if r then r.set(false) end end
+    notify("Anti lag", "Semua mati")
+end)
+do
+    -- Silent Veil v5: pakai fisika ASLI tombak Veil (dibaca dari SpearMath hasil dump, bukan hasil ukur/tebakan):
+    --   kecepatan = clamp(lama charge * 165, 1, 165) stud/dtk, gravitasi 98.1, tombak muncul di Origin + arah * 3, umur maks 4 dtk.
+    -- Server yang menggerakkan tombak, jadi yang bisa diatur cuma arah awal (dan ViewDelay). Pilih survivor TERDEKAT di dalam POV
+    -- yang kejangkau, hitung lengkungan (rendah, kalau ketutup tembok coba lob tinggi). Kalau EmpoweredSpear aktif (efek muncul) tembok diabaikan.
+    -- TERVERIFIKASI di game 2026-11-26: server NERIMA Direction yang beda dari arah kamera asli (user sengaja melesetin arah,
+    -- tetep KENA lewat Silent Veil, termasuk dari jarak ~278 stud). ViewDelay belum kekonfirmasi kepake atau nggak (server ga
+    -- pernah nolak lemparan sejauh ini, jadi belum ketahuan apa ViewDelay yang nentuin atau bukan). Kalau ditolak, "Hasil lemparan" nulis DITOLAK.
+    S.sv = {on = false, angle = 70, range = 600, cur = nil, shift = false}
+    local SV = S.sv
+    local SPEED_MAX, GRAV, SPAWN, MAXLIFE = 165, 98.1, 3, 4
+    local chargeTs, lastSeq, lastTarget = nil, nil, nil
+    local SHIFT_STEPS = {8, 16, 24, 32, 40} -- stud, maks 40
+    local shiftBlocked, lastShifted = false, false
+
+    local cSV = tKill:Group("Silent Veil (tombak)", 1)
+    local svLbl = cSV:Label("Status: OFF")
+    local svRes = cSV:Label("Hasil lemparan: belum ada")
+    local pendingTxt, pendingRes
+    local function svSay(t) pendingTxt = t end
+    local function svResult(t) pendingRes = t end
+    -- GUI cuma disentuh dari thread ini (hook jalan di thread game)
+    track(RS.Heartbeat:Connect(function()
+        if pendingTxt then svLbl.Text = pendingTxt pendingTxt = nil end
+        if pendingRes and svRes then svRes.Text = pendingRes pendingRes = nil end
+    end))
+    cSV:Toggle("SV_On", "Silent Veil", false, function(v)
+        SV.on = v
+        svSay(v and "ON, nunggu lemparan tombak" or "Status: OFF")
+    end)
+    cSV:Slider("SV_Angle", "Ukuran lingkaran POV", 20, 170, 70, 5, function(v) SV.angle = v end)
+    cSV:Toggle("SV_Shift", "Perpanjang jangkauan (risiko)", false, function(v)
+        SV.shift = v
+        if v then shiftBlocked = false end
+    end)
+    cSV:Label("Tahan tombol lempar: survivor terdekat di lingkaran di-lock (merah), tombak melengkung otomatis. Tahan ~2 dtk sampai efek muncul buat tembus tembok.")
+
+    local function alive(ch)
+        local h = ch and ch:FindFirstChildOfClass("Humanoid")
+        return h and h.Health > 0
+    end
+    local function veilEquipped(ch)
+        if not ch then return false end
+        local pl = Players:GetPlayerFromCharacter(ch)
+        for _, src in ipairs({ch, pl}) do
+            for _, a in ipairs({"MorphedKiller", "SelectedKiller"}) do
+                local v = src:GetAttribute(a)
+                if type(v) == "string" and v:lower():find("veil", 1, true) then return true end
+            end
+        end
+        if ch:GetAttribute("Veil") == true or ch:GetAttribute("spearmode") == true or ch:GetAttribute("VeilSpearEquipped") == true then return true end
+        return ch:FindFirstChild("Spear") ~= nil
+    end
+
+    -- POV = lingkaran di layar (ukuran dari SV.angle); radius dihitung dari sudut kamera
+    local function povRadius()
+        local cam = workspace.CurrentCamera
+        if not cam then return 150 end
+        local vp = cam.ViewportSize
+        local half = math.rad(math.clamp(SV.angle, 10, 170) / 2)
+        local fv = math.rad(math.clamp(cam.FieldOfView, 20, 120) / 2)
+        local r = (vp.Y / 2) * math.tan(half) / math.tan(fv)
+        return math.clamp(r, 40, math.min(vp.X, vp.Y) / 2 * 0.95)
+    end
+    S.svPovR = povRadius
+
+    -- riwayat posisi survivor (0,6 dtk terakhir). Kecepatan pemain lain dari posisi, bukan dari AssemblyLinearVelocity
+    -- (yang sering 0 / telat buat karakter orang lain), jadi prediksi jarak jauh ga ngaco.
+    local hist = setmetatable({}, {__mode = "k"})
+    track(RS.Heartbeat:Connect(function()
+        if not SV.on or not S.awake("veil") then return end
+        local now = os.clock()
+        for _, p in ipairs(Players:GetPlayers()) do
+            local ch = p.Character
+            local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+            if p ~= lp and hrp then
+                local h = hist[hrp]
+                if not h then h = {} hist[hrp] = h end
+                h[#h + 1] = {now, hrp.Position}
+                while #h > 0 and now - h[1][1] > 0.35 do table.remove(h, 1) end
+            end
+        end
+    end))
+    -- kecepatan dipecah 2: "now" dari sampel pendek (~0.12 dtk, cepat tanggap kalau survivor belok),
+    -- "avg" dari ~0.3 dtk (lebih stabil). Dipakai bareng: belokan ke-detect cepat, noise ga kebawa semua.
+    local function velOf(hrp)
+        local h = hist[hrp]
+        local api = hrp.AssemblyLinearVelocity
+        if not h or #h < 4 then return api, api end
+        local now = os.clock()
+        local last = h[#h]
+        local function since(sec)
+            for i = #h, 1, -1 do
+                if now - h[i][1] >= sec then return h[i] end
+            end
+            return h[1]
+        end
+        local function calc(p)
+            local dt = last[1] - p[1]
+            if dt < 0.05 then return nil end
+            local v = (last[2] - p[2]) / dt
+            if v.Magnitude > 45 then v = v.Unit * 45 end -- buang lonjakan (teleport / animasi vault)
+            return v
+        end
+        local vNow = calc(since(0.12)) or api
+        local vAvg = calc(since(0.3)) or vNow
+        return vNow, vAvg
+    end
+
+    -- aturan dinding sama kayak SpearWorld.ignore di game: karakter, tanaman, dan part transparan (>= 0.05) ga nyetop tombak
+    local function ignoreWorld(p)
+        if p == workspace.Terrain then return false end
+        local a = p
+        while a and a ~= workspace do
+            if a:IsA("Model") and a:FindFirstChildOfClass("Humanoid") then return true end
+            a = a.Parent
+        end
+        if p.Name == "Plant" then return true end
+        if p.Transparency >= 0.05 then return not p:HasTag("TrueInvis") end
+        return false
+    end
+    local rayP = RaycastParams.new()
+    rayP.FilterType = Enum.RaycastFilterType.Exclude
+    -- tinggi plafon di atas origin (nil kalau ga ketutup sampe 60 stud / di luar)
+    local function ceilingAt(origin)
+        local ex = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p.Character then ex[#ex + 1] = p.Character end
+        end
+        rayP.FilterDescendantsInstances = ex
+        local r = workspace:Raycast(origin, Vector3.new(0, 60, 0), rayP)
+        if r and not ignoreWorld(r.Instance) then return r.Position.Y - origin.Y end
+        return nil
+    end
+    -- true kalau lintasan tombak (parabola) ga nabrak dinding sampai waktu tEnd
+    local function pathClear(spawn, v0, tEnd)
+        local ex = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p.Character then ex[#ex + 1] = p.Character end
+        end
+        local prev = spawn
+        local steps = math.max(math.ceil(tEnd / 0.1), 1)
+        for i = 1, steps do
+            local t = math.min(i * 0.1, tEnd)
+            local pt = spawn + v0 * t + Vector3.new(0, -0.5 * GRAV * t * t, 0)
+            local d = pt - prev
+            if d.Magnitude > 1e-3 then
+                for _ = 1, 8 do
+                    rayP.FilterDescendantsInstances = ex
+                    local r = workspace:Raycast(prev, d, rayP)
+                    if not r then break end
+                    if not ignoreWorld(r.Instance) then return false end
+                    ex[#ex + 1] = r.Instance
+                end
+            end
+            prev = pt
+        end
+        return true
+    end
+
+    -- dua sudut lempar (rendah dan tinggi) supaya tombak nyampe ke aim dari origin dengan kecepatan v
+    local function arcs(origin, aim, v)
+        local d = aim - origin
+        local dh = Vector3.new(d.X, 0, d.Z)
+        local D = dh.Magnitude
+        if D < 0.5 then return nil end
+        local hdir = dh / D
+        local v2 = v * v
+        local disc = v2 * v2 - GRAV * (GRAV * D * D + 2 * d.Y * v2)
+        if disc < 0 then return nil end
+        local s = math.sqrt(disc)
+        local out = {}
+        for i, sign in ipairs({-1, 1}) do
+            local th = math.atan((v2 + sign * s) / (GRAV * D))
+            local c = math.cos(th)
+            out[i] = {dir = hdir * c + Vector3.new(0, math.sin(th), 0), t = D / (v * c)}
+        end
+        return out
+    end
+    -- rencana lempar ke satu survivor: prediksi gerak selama tombak terbang, coba lengkung rendah lalu tinggi
+    local function selfLag()
+        local okP, ping = pcall(function() return lp:GetNetworkPing() end)
+        return okP and math.clamp(ping * 0.5, 0, 0.2) or 0.05
+    end
+    local function planFor(camO, hrp, speed, pierce)
+        local lag = selfLag()
+        local vN, vA = velOf(hrp)
+        local v = vN
+        -- lambat laun makin percaya kecepatan rata-rata buat lemparan yang terbang lama (lebih stabil dari getaran sesaat)
+        local blend = math.clamp((hrp.Position - camO).Magnitude / 300, 0, 0.5)
+        local vel = Vector3.new(v.X, 0, v.Z):Lerp(Vector3.new(vA.X, 0, vA.Z), blend)
+        local hum = hrp.Parent and hrp.Parent:FindFirstChildOfClass("Humanoid")
+        local air = hum and hum.FloorMaterial == Enum.Material.Air
+        local flatDir = Vector3.new(hrp.Position.X - camO.X, 0, hrp.Position.Z - camO.Z)
+        local right = flatDir.Magnitude > 0.01 and flatDir.Unit:Cross(Vector3.yAxis) or Vector3.xAxis
+        local ceil = ceilingAt(camO)
+        local why, maxR = "jauh", nil
+        -- di ruangan sempit/rendah, lob tinggi kena plafon dan lengkung rendah kena tembok/kusen pintu.
+        -- coba beberapa titik di badan survivor (turun ke pinggang/kaki, geser dikit ke kiri/kanan):
+        -- sudut lemparnya jadi sedikit beda tiap titik, kadang itu yang muat lewat celah. Urut dari paling akurat (tengah badan).
+        local spots = {{0, 0}, {-1.5, 0}, {0, 1}, {0, -1}, {-3, 0}, {-1.5, 1}, {-1.5, -1}}
+        for _, off in ipairs(spots) do
+            local yOff, xOff = off[1], off[2]
+            -- plafon rendah (< 15 stud ke atas dari posisi lempar): lob tinggi hampir pasti nabrak, lewatin aja biar ga buang raycast
+            local order = (ceil and ceil < 15) and {1} or {1, 2}
+            for _, arcIdx in ipairs(order) do
+                local dir = (hrp.Position - camO).Unit
+                local t, sol = 0, nil
+                for _ = 1, 6 do
+                    local origin = camO + dir * SPAWN
+                    local tt = t + lag -- posisi target yang kita lihat udah telat ~lag dtk dari waktu server
+                    local aim = hrp.Position + vel * tt + Vector3.new(0, yOff, 0) + right * xOff
+                    if air then
+                        aim = aim + Vector3.new(0, math.clamp(v.Y * tt - 0.5 * workspace.Gravity * tt * tt, -12, 12), 0)
+                    end
+                    local a = arcs(origin, aim, speed)
+                    if not a then
+                        sol = nil
+                        local h = aim.Y - origin.Y
+                        maxR = (speed * speed / GRAV) * math.sqrt(math.max(1 - 2 * GRAV * h / (speed * speed), 0))
+                        break
+                    end
+                    sol = a[arcIdx]
+                    dir, t = sol.dir, sol.t
+                end
+                if sol then
+                    if t > MAXLIFE - 0.05 then
+                        if why ~= "tembok" then why = "lama" end
+                    else
+                        local origin = camO + sol.dir * SPAWN
+                        if pierce or pathClear(origin, sol.dir * speed, t) then
+                            return sol.dir, t, arcIdx
+                        end
+                        why = "tembok"
+                    end
+                end
+            end
+        end
+        return nil, why, maxR
+    end
+
+    -- survivor di dalam POV, urut dari yang terdekat
+    local function candidates()
+        local cam = workspace.CurrentCamera
+        local myHrp = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+        if not (cam and myHrp) then return {} end
+        local isK = {}
+        for _, k in ipairs(S.strictKillers and S.strictKillers() or getKillers()) do isK[k.char] = true end
+        local center, rad = cam.ViewportSize / 2, povRadius()
+        local list = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            local ch = p.Character
+            if p ~= lp and ch and not isK[ch] and alive(ch)
+                and not ch:GetAttribute("Immobile") and not ch:GetAttribute("IsHooked") and not ch:GetAttribute("Knocked") then
+                local hrp = ch:FindFirstChild("HumanoidRootPart")
+                if hrp then
+                    local d = (hrp.Position - myHrp.Position).Magnitude
+                    if d <= SV.range then
+                        local sp, onScr = cam:WorldToViewportPoint(hrp.Position)
+                        if onScr and sp.Z > 0 and (Vector2.new(sp.X, sp.Y) - center).Magnitude <= rad then
+                            list[#list + 1] = {hrp = hrp, d = d}
+                        end
+                    end
+                end
+            end
+        end
+        table.sort(list, function(a, b) return a.d < b.d end)
+        return list
+    end
+
+    -- dipakai Veil lock (tampilan): survivor terdekat di POV; target lama dipertahankan kalau yang baru ga lebih dekat jauh (3 stud)
+    S.svTarget = function()
+        local list = candidates()
+        local best = list[1]
+        if best and SV.cur then
+            for _, c in ipairs(list) do
+                if c.hrp == SV.cur and c.d <= best.d + 3 then best = c break end
+            end
+        end
+        SV.cur = best and best.hrp or nil
+        if best then return best.hrp, best.d end
+        return nil
+    end
+    S.svIsVeil = function() return veilEquipped(lp.Character) end
+
+    local function handleThrow(args)
+        local ch = lp.Character
+        local a1 = args[1]
+        if not (ch and type(a1) == "table" and typeof(a1.Direction) == "Vector3" and typeof(a1.Origin) == "Vector3") then
+            svSay("Format remote ga dikenali, lemparan lolos asli")
+            return
+        end
+        if not veilEquipped(ch) then svSay("Lolos asli: tombak Veil ga kedeteksi") return end
+        local e = ch:GetAttribute("EmpoweredSpear")
+        local pierce = e ~= nil and e ~= false and e ~= 0
+        local chargeSec
+        if chargeTs and type(a1.ReleasedAt) == "number" then chargeSec = a1.ReleasedAt - chargeTs end
+        local speed = chargeSec and math.clamp(chargeSec * SPEED_MAX, 1, SPEED_MAX) or SPEED_MAX
+        local list = candidates()
+        if #list == 0 then svSay("Lolos asli: ga ada survivor di dalam POV / jarak") return end
+        local chosen, cdir, ct, carc, usedO
+        local failWhy, failC, failR
+        for _, c in ipairs(list) do
+            local org = a1.Origin
+            local dir, t, arc = planFor(org, c.hrp, speed, pierce)
+            -- kejauhan: geser titik lempar ke arah target (kecil dulu, maks 40 stud). BERISIKO: server bisa nolak / nandain.
+            if not dir and t == "jauh" and SV.shift and not shiftBlocked then
+                local flat = Vector3.new(c.hrp.Position.X - org.X, 0, c.hrp.Position.Z - org.Z)
+                if flat.Magnitude > 1 then
+                    local hd = flat.Unit
+                    for _, sh in ipairs(SHIFT_STEPS) do
+                        local o2 = a1.Origin + hd * sh
+                        local d2, t2, a2 = planFor(o2, c.hrp, speed, pierce)
+                        if d2 then dir, t, arc, org = d2, t2, a2, o2 break end
+                    end
+                end
+            end
+            if dir then
+                chosen, cdir, ct, carc, usedO = c, dir, t, arc, org
+                break
+            elseif not failC then
+                failWhy, failC, failR = t, c, arc
+            end
+        end
+        if not chosen then
+            local c = failC
+            local pl = c and c.hrp.Parent and Players:GetPlayerFromCharacter(c.hrp.Parent)
+            local nm = pl and pl.DisplayName or "?"
+            local txt
+            if failWhy == "jauh" then
+                txt = ("kejauhan, %d stud (maks sekitar %d di ketinggian itu, kurang ~%d)"):format(math.floor(c.d), math.floor(failR or 0), math.max(math.ceil(c.d - (failR or 0)), 1))
+            elseif failWhy == "lama" then
+                txt = ("kelamaan terbang, %d stud (batas 4 dtk)"):format(math.floor(c.d))
+            else
+                txt = ("ketutup tembok, %d stud (lengkung rendah dan tinggi sama-sama nabrak)"):format(math.floor(c.d))
+            end
+            svSay(("Lolos asli: %s %s [kec %d]"):format(nm, txt, math.floor(speed)))
+            return
+        end
+        a1.Direction = cdir
+        local shiftTxt = ""
+        lastShifted = false
+        local sd = (usedO - a1.Origin).Magnitude
+        if sd > 0.5 then
+            a1.Origin = usedO
+            lastShifted = true
+            shiftTxt = (", titik lempar digeser %d stud"):format(math.floor(sd + 0.5))
+        end
+        -- kompensasi lag kayak game (viewDelay): seberapa lama posisi target di layar ketinggalan
+        local vdTxt = ""
+        local ra = chosen.hrp.Parent and chosen.hrp.Parent:GetAttribute("VeilRenderedAt")
+        if type(ra) == "number" and ra == ra then
+            local vd = workspace:GetServerTimeNow() - ra
+            if vd > 0 and vd < 0.35 then
+                a1.ViewDelay = vd
+                vdTxt = (", lag %d ms"):format(math.floor(vd * 1000))
+            end
+        end
+        vdTxt = vdTxt .. shiftTxt
+        SV.cur = nil
+        lastTarget = chosen.hrp
+        lastSeq = a1.Sequence
+        svSay(("Lock %s (%d stud, terbang %.1f dtk, kec %d%s%s%s)"):format(
+            (function()
+                local pl = chosen.hrp.Parent and Players:GetPlayerFromCharacter(chosen.hrp.Parent)
+                return pl and pl.DisplayName or "?"
+            end)(), math.floor(chosen.d), ct, math.floor(speed),
+            pierce and ", tembus tembok" or "", carc == 2 and ", lob tinggi" or "", vdTxt))
+    end
+
+    local svOld
+    local wrap = newcclosure or function(f) return f end
+    if hookmetamethod and getnamecallmethod then
+        svOld = hookmetamethod(game, "__namecall", wrap(function(self, ...)
+            local method = getnamecallmethod()
+            if running and (method == "FireServer" or method == "fireServer")
+                and typeof(self) == "Instance" and not (checkcaller and checkcaller()) then
+                local nm = self.Name:lower()
+                if nm == "spearstate" then
+                    local a, _, c = ...
+                    if a == "charge" and type(c) == "number" then chargeTs = c end
+                    setnamecallmethod(method)
+                    return svOld(self, ...)
+                elseif nm == "aimhold" then
+                    local _, on = ...
+                    S.aimHold = {on = on == true, t = os.clock()} -- Twist of Fate: AimHold(gun, true/false) pas mulai/selesai aim (dari log spy)
+                    setnamecallmethod(method)
+                    return svOld(self, ...)
+                elseif nm == "spearthrow" and SV.on then
+                    local args = table.pack(...)
+                    pcall(handleThrow, args)
+                    setnamecallmethod(method)
+                    return svOld(self, table.unpack(args, 1, args.n))
+                end
+            end
+            return svOld(self, ...)
+        end))
+    else
+        svSay("hookmetamethod ga ada di executor ini")
+    end
+
+    -- hasil lemparan dari server (event stop / reject) buat ngecek presisi
+    task.spawn(function()
+        local ok, re = pcall(function()
+            local rs = game:GetService("ReplicatedStorage")
+            return rs:WaitForChild("Remotes", 15):WaitForChild("Killers", 15):WaitForChild("Veil", 15):WaitForChild("SpearState", 15)
+        end)
+        if not (ok and re) then return end
+        -- Log spy 2026-11-26 sesi 2 (3 lemparan, KENA bukti nyata lewat Part=Right Arm/Torso): "Impact" SALAH DIBACA di versi
+        -- sebelumnya. Di 3 lemparan yang KETERBUKTI kena (ada Part, tubuh survivor), "Impact" tetep false di ketiganya. Jadi
+        -- Impact BUKAN penanda kena-survivor (artinya belum jelas -- mungkin "kena tembok/dunia", belum ada contoh wall buat mastiin).
+        -- Penanda yang BENERAN jelas: Reason=="hit" muncul di ketiga lemparan itu, dibarengi field Part (BasePart tubuh survivor).
+        -- Source juga ADA di payload "stop" sesi ini (beda sama sesi 1 yang ga nampilin Source -- mungkin cuma kepotong serializer lama).
+        track(re.OnClientEvent:Connect(function(kind, data)
+            if type(data) ~= "table" or not lastSeq or data.Sequence ~= lastSeq then return end
+            if kind == "reject" then
+                if lastShifted then
+                    shiftBlocked = true
+                    svResult("Hasil lemparan: DITOLAK server setelah titik lempar digeser. Geser dimatikan otomatis (nyalain lagi lewat toggle).")
+                else
+                    svResult("Hasil lemparan: DITOLAK server (arah beda dari kamera?)")
+                end
+            elseif kind == "stop" and (data.Source == nil or data.Source == lp.Character) then
+                local hit = data.Reason == "hit"
+                local txt
+                if hit then
+                    local partNm = typeof(data.Part) == "Instance" and data.Part.Name or nil
+                    txt = partNm and ("KENA survivor (" .. partNm .. ")") or "KENA survivor"
+                elseif data.Reason == "wall" then
+                    txt = "kena TEMBOK"
+                elseif data.Reason == "expired" then
+                    txt = "kadaluarsa"
+                elseif type(data.Reason) == "string" then
+                    txt = data.Reason
+                else
+                    txt = "meleset (status ga dikenali)"
+                end
+                if not hit and typeof(data.Position) == "Vector3" and lastTarget and lastTarget.Parent then
+                    txt = txt .. (", %d stud dari target"):format(math.floor((data.Position - lastTarget.Position).Magnitude))
+                end
+                svResult(("Hasil lemparan #%s: %s"):format(tostring(data.Sequence), txt))
+            end
+        end))
+    end)
+    -- sengaja ga re-hook: hook udah pass-through pas running == false (re-hook bisa numpuk layer / rekursi di beberapa executor)
+    S.svRestore = function() end
+end
+do
+    local cPred = tKill:Group("Prediksi killer berikutnya", 2)
+    local mlbl = cPred:Label("Map: nunggu pengumuman server...")
+    local lbl = cPred:Label("Nunggu data...")
+    task.spawn(function()
+        pcall(function()
+            local r = game:GetService("ReplicatedStorage"):WaitForChild("Remotes", 15):WaitForChild("Messages", 15):WaitForChild("Mapinfo", 15)
+            if not running then return end
+            track(r.OnClientEvent:Connect(function(name) S.mapName = tostring(name) end))
+        end)
+    end)
+    local function attr(pl, k)
+        local v = pl:GetAttribute(k)
+        if v == nil and pl.Character then v = pl.Character:GetAttribute(k) end
+        return v
+    end
+    S.predUpdate = function()
+        if S.mapName then
+            local inRound = game:GetService("ReplicatedStorage"):GetAttribute("RoundInProgress")
+            mlbl.Text = (inRound and "Map sekarang: " or "Map berikutnya: ") .. S.mapName
+        end
+        local list = {}
+        for _, pl in ipairs(Players:GetPlayers()) do
+            local v = attr(pl, "KillerChance")
+            if type(v) == "number" then list[#list + 1] = {pl = pl, v = v, off = attr(pl, "AllowKiller") == false} end
+        end
+        if #list == 0 then lbl.Text = "KillerChance ga kebaca di pemain manapun" return end
+        table.sort(list, function(a, b)
+            if a.off ~= b.off then return not a.off end
+            return a.v > b.v
+        end)
+        local out = {}
+        for i = 1, math.min(#list, 6) do
+            local e = list[i]
+            out[i] = ("%d. %s  %s%s"):format(i, e.pl.DisplayName, tostring(math.floor(e.v * 10 + 0.5) / 10), e.off and "  (AllowKiller off)" or "")
+        end
+        lbl.Text = table.concat(out, "\n")
+    end
+end
+
+xpcall(function()
+    -- ===== Killer Extras (diadaptasi dari HANX) =====
+    local KE = {
+        stalk = false, stalkRange = 150, stalkLast = 0, stalkHold = false, stalkWarnT = 0,
+        nsd = false,
+    }
+    S.ke = KE
+    local cKE = tKill:Group("Killer extras", 1)
+
+    -- Log spy 2026-11-26 (Stalker asli, 61 entri): client TIDAK PERNAH ngirim StartStalking/UpdateStalking. Yang asli:
+    --   tahan M2 -> StalkHold(true) diulang tiap ~0.52 detik, SATU argumen boolean, TANPA target.
+    --   lepas sebelum selesai -> StalkHold(false) lalu StopStalking() (no-arg), sekali.
+    --   grab/consume -> BasicAttack(true) + ConsumeReady() (no-arg) bareng, dibales server GrabResult(true, char).
+    -- Syarat server buat ConsumeReady belum ketahuan (stalk meter / EvolveStage?), jadi auto-consume BELUM diimplementasi -- berisiko nembak di waktu yang salah. Konsumsi tetap manual (tombol serang/ability2 di game).
+    local function stalkerFolder()
+        local r = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
+        local k = r and r:FindFirstChild("Killers")
+        return k and k:FindFirstChild("Stalker")
+    end
+    local function stalkRemote(name)
+        local st = stalkerFolder()
+        return st and st:FindFirstChild(name)
+    end
+    local function stalkRelease()
+        if not KE.stalkHold then return end
+        KE.stalkHold = false
+        local hold, stop = stalkRemote("StalkHold"), stalkRemote("StopStalking")
+        pcall(function() if hold then hold:FireServer(false) end end)
+        pcall(function() if stop then stop:FireServer() end end)
+    end
+
+    local function nearestSurvivor(origin, range, minHp)
+        local best, bestD = nil, math.huge
+        for _, pl in ipairs(Players:GetPlayers()) do
+            if pl ~= lp and pl.Character and not isSpectator(pl) and roleOf(pl) ~= "killer" then
+                local hum = pl.Character:FindFirstChildOfClass("Humanoid")
+                local hrp = pl.Character:FindFirstChild("HumanoidRootPart")
+                if hum and hrp and hum.Health > minHp then
+                    local d = (hrp.Position - origin).Magnitude
+                    if d <= range and d < bestD then best, bestD = pl, d end
+                end
+            end
+        end
+        return best
+    end
+
+    -- Killer yang kepilih dibaca dari MorphedKiller/SelectedKiller (char atau player), sama kayak killerKey() di Parry.
+    -- PENTING: remote Stalker.* ADA terus di ReplicatedStorage apapun killer-nya (folder statis per killer), jadi StartStalking
+    -- tetep bisa "terkirim" walau yang kepilih killer lain -> server kemungkinan nolak diam-diam. Makanya Auto Stalk WAJIB cek ini dulu.
+    local function isStalkerKiller()
+        local ch = lp.Character
+        if not ch then return false end
+        for _, a in ipairs({"MorphedKiller", "SelectedKiller"}) do
+            local v = ch:GetAttribute(a) or lp:GetAttribute(a)
+            if type(v) == "string" and v:lower():find("stalk", 1, true) then return true end
+        end
+        return false
+    end
+
+    -- Auto Stalk: tahan StalkHold(true) selagi ada survivor (HP > 30) dalam jarak, role Killer, DAN killer yang kepilih = Stalker.
+    -- Lepas (StalkHold(false)+StopStalking) begitu target ilang atau toggle dimatiin. Interval ~0.52d niru tempo asli di log.
+    track(RS.Heartbeat:Connect(function()
+        if not KE.stalk or roleOf(lp) ~= "killer" or not isStalkerKiller() then
+            if KE.stalk and os.clock() - KE.stalkLast > 4 and roleOf(lp) == "killer" then
+                KE.stalkLast = os.clock()
+                notify("Auto Stalk", "killer yang kepilih bukan Stalker, remote ga dikirim")
+            end
+            stalkRelease()
+            return
+        end
+        local now = os.clock()
+        local hrp = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+        local target = hrp and nearestSurvivor(hrp.Position, KE.stalkRange, 30)
+        if not target then
+            stalkRelease()
+            return
+        end
+        if now - KE.stalkLast < 0.5 then return end
+        local hold = stalkRemote("StalkHold")
+        if not hold then
+            if now - (KE.stalkWarnT or 0) > 5 then
+                KE.stalkWarnT = now
+                notify("Auto Stalk", "remote StalkHold ga ketemu di build ini")
+            end
+            return
+        end
+        KE.stalkLast, KE.stalkHold = now, true
+        pcall(function() hold:FireServer(true) end)
+    end))
+
+    -- No Slowdown: naikkan WalkSpeed ke minimal 16 selagi role Killer.
+    task.spawn(function()
+        while running do
+            task.wait(0.2)
+            if KE.nsd and roleOf(lp) == "killer" and lp.Character then
+                local hum = lp.Character:FindFirstChildOfClass("Humanoid")
+                if hum and hum.WalkSpeed < 16 then hum.WalkSpeed = 16 end
+            end
+        end
+    end)
+
+    cKE:Toggle("KE_Stalk", "Auto Stalk", false, function(v)
+        KE.stalk = v
+        if v and not stalkRemote("StalkHold") then notify("Auto Stalk", "remote StalkHold ga ada di build ini") end
+        if not v then stalkRelease() end
+    end)
+    cKE:Slider("KE_StalkRange", "Jarak stalk", 50, 400, 150, 10, function(v) KE.stalkRange = v end, "m")
+    cKE:Toggle("KE_NSD", "No Slowdown Killer", false, function(v) KE.nsd = v end)
+    cKE:Label("Fitur ini cuma aktif pas role lo Killer.")
+
+    -- ===== Hidden lock (skill 1 / dash) =====
+    -- Dasar: log recon Hidden 2026-12-03 (hidden_recon.txt, 3x dash).
+    --   skill 1 mulai dari animasi 98163597193511 (Action2, len 2.65); dash beneran jalan ~0.92-1.0 dtk sesudahnya
+    --   (client kirim M2StartAC lalu M2, tanpa argumen). Arah dash = arah HORIZONTAL kamera (dirXZ == camXZ di ketiga sampel),
+    --   awal ~160-190 stud/dtk, jarak ~35 stud, selesai ~0.35 dtk. Jadi cukup puter yaw kamera ke survivor selama jendela itu,
+    --   tanpa hook remote. Pitch tetap ikut lo. Atribut char ChaseTargetUserId dipakai buat target yang lagi dikejar
+    --   (BELUM pernah keisi di log, karena sampelnya tanpa survivor) -> fallback survivor terdekat di depan.
+    local HL = {on = false, range = 100, cone = 140, hold = 1.5, untilT = 0, startT = 0, target = nil, bound = false, stopConn = nil, warnT = 0}
+    KE.hl = HL
+    local HL_ANIM = "98163597193511"
+    local HL_BIND = "CUQYHiddenLock"
+    local RSreal = game:GetService("RunService")
+
+    local function isHiddenKiller()
+        local ch = lp.Character
+        if not ch then return false end
+        for _, a in ipairs({"MorphedKiller", "SelectedKiller"}) do
+            local v = ch:GetAttribute(a) or lp:GetAttribute(a)
+            if type(v) == "string" and v:lower():find("hidden", 1, true) then return true end
+        end
+        return false
+    end
+
+    local function hlSurvivorHrp(pl, origin, range)
+        if not pl or pl == lp then return nil end
+        local ch = pl.Character
+        if not ch or isSpectator(pl) or roleOf(pl) == "killer" then return nil end
+        local hum = ch:FindFirstChildOfClass("Humanoid")
+        local hrp = ch:FindFirstChild("HumanoidRootPart")
+        if not (hum and hrp) or hum.Health <= 0 or ch:GetAttribute("Knocked") == true then return nil end
+        if (hrp.Position - origin).Magnitude > range then return nil end
+        return hrp
+    end
+
+    local function hlPick(origin, look)
+        local ch = lp.Character
+        local id = ch and ch:GetAttribute("ChaseTargetUserId")
+        if type(id) == "number" and id > 0 then
+            local pl = Players:GetPlayerByUserId(id)
+            if hlSurvivorHrp(pl, origin, HL.range * 1.5) then return pl end
+        end
+        local flat = Vector3.new(look.X, 0, look.Z)
+        if flat.Magnitude < 0.01 then return nil end
+        flat = flat.Unit
+        local half = math.rad(HL.cone / 2)
+        local best, bestD
+        for _, pl in ipairs(Players:GetPlayers()) do
+            local hrp = hlSurvivorHrp(pl, origin, HL.range)
+            if hrp then
+                local d = hrp.Position - origin
+                local f = Vector3.new(d.X, 0, d.Z)
+                if f.Magnitude > 0.1 then
+                    local ang = math.acos(math.clamp(flat:Dot(f.Unit), -1, 1))
+                    if ang <= half and (not bestD or d.Magnitude < bestD) then best, bestD = pl, d.Magnitude end
+                end
+            end
+        end
+        return best
+    end
+
+    local function hlRelease()
+        HL.untilT, HL.target = 0, nil
+        if HL.bound then
+            HL.bound = false
+            pcall(function() RSreal:UnbindFromRenderStep(HL_BIND) end)
+        end
+        if HL.stopConn then
+            pcall(function() HL.stopConn:Disconnect() end)
+            HL.stopConn = nil
+        end
+    end
+
+    -- jalan SESUDAH skrip kamera bawaan (Camera priority + 1), jadi yaw kita yang menang tiap frame
+    local function hlStep()
+        local cam = workspace.CurrentCamera
+        local ch = lp.Character
+        local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+        if not (running and HL.on and cam and hrp) or os.clock() >= HL.untilT then
+            hlRelease()
+            return
+        end
+        local tch = HL.target and HL.target.Character
+        local thrp = tch and tch:FindFirstChild("HumanoidRootPart")
+        if not thrp then
+            HL.target = hlPick(hrp.Position, cam.CFrame.LookVector)
+            return
+        end
+        local tpos = thrp.Position
+        local vel = thrp.AssemblyLinearVelocity
+        local dist = (tpos - hrp.Position).Magnitude
+        tpos = tpos + Vector3.new(vel.X, 0, vel.Z) * math.min(0.3, dist / 120)
+        local d = tpos - hrp.Position
+        local flat = Vector3.new(d.X, 0, d.Z)
+        if flat.Magnitude < 0.5 then return end
+        flat = flat.Unit
+        local look = cam.CFrame.LookVector
+        local py = look.Y
+        local h = math.sqrt(math.max(0, 1 - py * py))
+        local pos = cam.CFrame.Position
+        cam.CFrame = CFrame.new(pos, pos + Vector3.new(flat.X * h, py, flat.Z * h))
+    end
+
+    local function hlStart(tr)
+        if not HL.on or roleOf(lp) ~= "killer" or not isHiddenKiller() then return end
+        local cam = workspace.CurrentCamera
+        local ch = lp.Character
+        local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+        if not (cam and hrp) then return end
+        hlRelease()
+        local pl = hlPick(hrp.Position, cam.CFrame.LookVector)
+        local now = os.clock()
+        if not pl then
+            if now - HL.warnT > 3 then
+                HL.warnT = now
+                notify("Hidden lock", "ga ada survivor dalam jarak " .. tostring(HL.range) .. "m")
+            end
+            return
+        end
+        HL.target, HL.startT, HL.untilT = pl, now, now + HL.hold
+        -- kalau skill dibatalin sebelum M2StartAC (~0.72 dtk), lepas kuncian
+        if tr then
+            HL.stopConn = tr.Stopped:Connect(function()
+                if os.clock() - HL.startT < 0.6 then hlRelease() end
+            end)
+        end
+        HL.bound = true
+        RSreal:BindToRenderStep(HL_BIND, Enum.RenderPriority.Camera.Value + 1, hlStep)
+    end
+
+    local function hlHookChar(ch)
+        task.spawn(function()
+            local hum = ch:WaitForChild("Humanoid", 10)
+            local animator = hum and (hum:FindFirstChildOfClass("Animator") or hum:WaitForChild("Animator", 5))
+            if not animator or not running then return end
+            track(animator.AnimationPlayed:Connect(function(tr)
+                local a = tr.Animation
+                if a and tostring(a.AnimationId):find(HL_ANIM, 1, true) then hlStart(tr) end
+            end))
+        end)
+    end
+    track(lp.CharacterAdded:Connect(hlHookChar))
+    if lp.Character then hlHookChar(lp.Character) end
+
+    -- ===== Tombol combo Hidden: skill 2 (loncat) -> skill 1 (dash) =====
+    -- Dasar: recon Hidden-mob 2026-12-03. PlayerGui["Hidden-mob"].Controls.move1 = skill 2 (loncat), .move2 = skill 1 (dash)
+    -- (cocok sama koordinat tap di dua log). Masing-masing punya 1 koneksi MouseButton1Click dari script "Powers" di karakter,
+    -- jadi cukup di-fire. BELUM diuji: apa server nerima skill 1 pas masih di udara, dan apa firesignal jalan di executor.
+    local CB = {on = false, delay = 0.15, busy = false, gui = nil, btn = nil, pos = nil}
+    KE.cb = CB
+    local cbDrag = {}
+
+    local function cbButton(name)
+        local g = lp:FindFirstChild("PlayerGui")
+        g = g and g:FindFirstChild("Hidden-mob")
+        local c = g and g:FindFirstChild("Controls")
+        return c and c:FindFirstChild(name)
+    end
+    local function cbClick(b)
+        if not b then return false end
+        if firesignal then
+            if pcall(firesignal, b.MouseButton1Click) then return true end
+        end
+        if getconnections then
+            local ok, cons = pcall(getconnections, b.MouseButton1Click)
+            if ok and type(cons) == "table" and cons[1] and pcall(function() cons[1]:Fire() end) then return true end
+        end
+        return false
+    end
+    local function cbRun()
+        if CB.busy or not running then return end
+        if roleOf(lp) ~= "killer" or not isHiddenKiller() then
+            notify("Combo Hidden", "cuma jalan pas lo killer Hidden")
+            return
+        end
+        local m1, m2 = cbButton("move1"), cbButton("move2")
+        if not (m1 and m2) then
+            notify("Combo Hidden", "tombol skill Hidden-mob ga ketemu")
+            return
+        end
+        CB.busy = true
+        task.spawn(function()
+            if cbClick(m1) then
+                task.wait(CB.delay)
+                cbClick(m2)
+            else
+                notify("Combo Hidden", "firesignal/getconnections ga didukung executor ini")
+            end
+            task.wait(0.3)
+            CB.busy = false
+        end)
+    end
+    local function cbClear()
+        if CB.gui then pcall(function() CB.gui:Destroy() end) end
+        CB.gui, CB.btn = nil, nil
+        cbDrag.input = nil
+    end
+    local function cbBuild()
+        cbClear()
+        if not CB.on or not running then return end
+        local g = Instance.new("ScreenGui")
+        g.Name = "CUQYHiddenCombo"
+        g.ResetOnSpawn = false
+        g.IgnoreGuiInset = true
+        g.DisplayOrder = 21
+        attach(g)
+        CB.gui = g
+        local cam = workspace.CurrentCamera
+        local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
+        local b = Instance.new("TextButton")
+        b.Name = "Combo"
+        b.Size = UDim2.fromOffset(56, 56)
+        b.Position = CB.pos or UDim2.fromOffset(math.max(0, vp.X - 230), math.floor(vp.Y * 0.2))
+        b.AutoButtonColor = false
+        b.Active = true
+        b.Text = "COMBO"
+        b.TextSize = 11
+        b.Font = Enum.Font.SourceSansBold
+        b.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+        b.TextColor3 = Color3.fromRGB(240, 240, 240)
+        b.BorderSizePixel = 0
+        local uc = Instance.new("UICorner")
+        uc.CornerRadius = UDim.new(0.5, 0)
+        uc.Parent = b
+        local st = Instance.new("UIStroke")
+        st.Color = Color3.fromRGB(90, 90, 90)
+        st.Thickness = 1.5
+        st.Parent = b
+        b.Parent = g
+        CB.btn = b
+        b.InputBegan:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+                cbDrag.input, cbDrag.moved = i, false
+                cbDrag.from, cbDrag.startPos = i.Position, b.AbsolutePosition
+            end
+        end)
+    end
+    -- listener global dibuat sekali; pakai input object yang sama biar jempol joystick/kamera ga ikut narik tombol
+    track(UIS.InputChanged:Connect(function(i)
+        local d, b = cbDrag.input, CB.btn
+        if not d or not b then return end
+        local isMouse = d.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseMovement
+        if not (isMouse or i == d) then return end
+        local delta = i.Position - cbDrag.from
+        if delta.Magnitude > 8 then cbDrag.moved = true end
+        if cbDrag.moved then
+            local cam = workspace.CurrentCamera
+            local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
+            local x = math.clamp(cbDrag.startPos.X + delta.X, 0, math.max(0, vp.X - 56))
+            local y = math.clamp(cbDrag.startPos.Y + delta.Y, 0, math.max(0, vp.Y - 56))
+            b.Position = UDim2.fromOffset(x, y)
+            CB.pos = b.Position
+        end
+    end))
+    track(UIS.InputEnded:Connect(function(i)
+        local d = cbDrag.input
+        if d and i == d then
+            local moved = cbDrag.moved
+            cbDrag.input = nil
+            if not moved then cbRun() end
+        end
+    end))
+
+    local cHL = tKill:Group("Hidden lock (skill 1)", 2)
+    cHL:Toggle("HL_On", "Auto lock dash ke survivor", false, function(v)
+        HL.on = v
+        if not v then hlRelease() end
+    end)
+    cHL:Slider("HL_Range", "Jarak cari target", 30, 200, 100, 5, function(v) HL.range = v end, "m")
+    cHL:Slider("HL_Cone", "Sudut cari target", 40, 360, 140, 10, function(v) HL.cone = v end, "der")
+    cHL:Slider("HL_Hold", "Durasi lock kamera", 0.8, 2.5, 1.5, 0.1, function(v) HL.hold = v end, "dtk")
+    cHL:Label("Pencet skill 1: kamera (yaw) ngunci ke survivor yang dikejar / terdekat di depan.")
+    cHL:Toggle("HL_Combo", "Tombol combo (loncat+dash)", false, function(v)
+        CB.on = v
+        cbBuild()
+    end)
+    cHL:Slider("HL_ComboDelay", "Jeda loncat > dash", 0, 1.5, 0.15, 0.05, function(v) CB.delay = v end, "dtk")
+    cHL:Label("Tombol COMBO bisa digeser: loncat, jeda, dash. Arahin kamera ke atas dulu.")
+    -- toggle yang ngirim input ga ikut disimpan di config (selalu mati pas script dimuat)
+    Reg["HL_Combo"] = nil
+
+    S.keRestore = function()
+        KE.stalk, KE.nsd = false, false
+        stalkRelease()
+        HL.on = false
+        hlRelease()
+        CB.on = false
+        cbClear()
+    end
+end, function(e) warn("[CUQY] Killer Extras gagal dipasang: " .. tostring(e)) end)
+
+xpcall(function()
+    -- ===== CUQY Extras: Auto Play, Moonwalk, Speed Boost, Crosshair =====
+    -- Ditulis ulang dari nol (bukan salinan script lain). Tidak ada nama remote yang dipakai:
+    -- interaksi lewat ProximityPrompt yang dicari saat runtime. BELUM diuji di game.
+    -- Semua toggle input-producing sengaja TIDAK disimpan di config (selalu mati saat script dimuat).
+    local PathfindingService = game:GetService("PathfindingService")
+    local X = {
+        sb = {on = false, pct = 15},
+        mw = {latch = false, held = false, rot = false, btn = true, pos = nil, move = false, yaw = nil, t = 0, swing = 28, freq = 8, smooth = 14},
+        ap = {on = false, active = false, sprint = true, sprT = 0, sprN = 0, walkAt = 0, dest = nil, computing = false, wpsGoal = nil, btn = nil, btnWho = nil, mode = "work", btnT = 0, btnProg = 0, faced = nil, gateT = nil, fleeUntil = 0, fleePt = nil, fleeAt = 0, fleeVec = nil, goalInst = nil, goalKind = nil, flee = 45, goal = nil, wps = nil, wi = 2, pathAt = 0, held = nil, thread = nil, lastPos = nil, lastCheck = 0, heal = false},
+        ch = {on = false, style = "Plus", size = 12, thick = 2, gap = 4, ox = 0, oy = 0, color = "Putih"},
+    }
+    S.x = X
+
+    -- helper milik modul ESP/generator ada di dalam blok yang sudah tertutup, jadi diekspor lewat S
+    -- (2 baris patch kecil di script: S.tabList dan S.partOf/genProgress/palletDown)
+    local partOf, genProgress, palletDown = S.partOf, S.genProgress, S.palletDown
+    if not (partOf and genProgress and palletDown and S.tabList) then
+        error("helper script belum diekspor (S.partOf / S.genProgress / S.palletDown / S.tabList)")
+    end
+
+    -- tab dicari lewat tabList (sama seperti modul Fast Vault) biar aman dari batas local/upvalue
+    local function findTab(name)
+        for _, t in ipairs(S.tabList) do
+            if t.name == name then return t end
+        end
+        return nil
+    end
+    local tSv, tKl, tMs = findTab("Survivor"), findTab("Killer"), findTab("Misc")
+    if not (tSv and tKl and tMs) then error("tab Survivor/Killer/Misc ga ketemu") end
+
+    local function setLbl(l, t)
+        if l and l.Text ~= t then l.Text = t end
+    end
+
+    local function myChar()
+        local ch = lp.Character
+        local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+        local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+        if hum and hrp and hum.Health > 0 then return ch, hum, hrp end
+        return nil
+    end
+
+    -- role dicache 0.5 detik supaya Heartbeat ga scan atribut tiap frame
+    local roleVal, roleAt = nil, 0
+    local function myRole()
+        local now = os.clock()
+        if now - roleAt > 0.5 then roleVal, roleAt = roleOf(lp), now end
+        return roleVal
+    end
+
+    local kCache, kAt = {}, 0
+    local function killers()
+        local now = os.clock()
+        if now - kAt > 0.2 then kCache, kAt = getKillers(), now end
+        return kCache
+    end
+
+    local function nearestKiller(pos)
+        local best, bestD = nil, math.huge
+        for _, k in ipairs(killers()) do
+            if k.hrp and k.hrp.Parent then
+                local d = (k.hrp.Position - pos).Magnitude
+                if d < bestD then best, bestD = k, d end
+            end
+        end
+        return best, bestD
+    end
+
+    local function posOf(inst)
+        if not inst then return nil end
+        if inst:IsA("Attachment") then return inst.WorldPosition end
+        if inst:IsA("BasePart") then return inst.Position end
+        local p = partOf(inst)
+        if p then return p.Position end
+        local ok, v = pcall(function() return inst:GetPivot().Position end)
+        if ok then return v end
+        return nil
+    end
+
+    -- titik berdiri buat repair = part "GeneratorPoint*" di model generator; gate = ExitLever (dari Dump info)
+    local wpCache = setmetatable({}, {__mode = "k"})
+    local function workPoint(inst, kind, from)
+        if kind == "gen" then
+            local c = wpCache[inst]
+            if not c then
+                c = {}
+                local seen = {}
+                for _, d in ipairs(inst:GetDescendants()) do
+                    local part
+                    if d:IsA("BasePart") and d.Name:find("GeneratorPoint", 1, true) then part = d
+                    elseif d:IsA("StringValue") and d.Name == "GeneratorPoint" and d.Parent and d.Parent:IsA("BasePart") then part = d.Parent end
+                    if part and not seen[part] then seen[part] = true c[#c + 1] = part end
+                end
+                wpCache[inst] = c
+            end
+            local best, bd
+            for _, pt in ipairs(c) do
+                if pt.Parent then
+                    local d = Vector3.new(pt.Position.X - from.X, 0, pt.Position.Z - from.Z).Magnitude
+                    if not bd or d < bd then best, bd = pt, d end
+                end
+            end
+            if best then return best.Position, 4 end
+        elseif kind == "gate" then
+            local lever = inst:FindFirstChild("ExitLever")
+            if lever then
+                local ok, pv = pcall(function() return lever:GetPivot().Position end)
+                if ok then return pv, 5 end
+            end
+        end
+        return posOf(inst), 6
+    end
+
+    local function pickPrompt(inst, words)
+        local list = {}
+        for _, d in ipairs(inst:GetDescendants()) do
+            if d:IsA("ProximityPrompt") and d.Enabled then list[#list + 1] = d end
+        end
+        for _, p in ipairs(list) do
+            local txt = (p.ActionText .. " " .. p.ObjectText):lower()
+            for _, w in ipairs(words) do
+                if txt:find(w, 1, true) then return p end
+            end
+        end
+        return list[1]
+    end
+
+    local function pressPrompt(p)
+        if fireproximityprompt then
+            if pcall(fireproximityprompt, p) then return true end
+        end
+        return pcall(function()
+            p:InputHoldBegin()
+            task.wait(math.max(p.HoldDuration, 0) + 0.05)
+            p:InputHoldEnd()
+        end)
+    end
+
+    -- ===== Tombol HP (PlayerGui.*-mob.Controls.*) =====
+    -- Game ini jalan lewat tombol mobile (skill check & parry juga lewat sini), jadi interaksi/serang
+    -- dipicu dengan manggil handler tombolnya, sama teknik kayak skill check. Handler Skillcheck_* sengaja di-skip.
+    local ONLY_SURV = {SurvivorController = true} -- handler 'action' yang bener2 interaksi (gen/gate/pallet)
+    local function findMobBtn(words)
+        local gui = lp:FindFirstChild("PlayerGui")
+        if not gui then return nil end
+        local fallback
+        for _, g in ipairs(gui:GetChildren()) do
+            if g:IsA("ScreenGui") and g.Name:lower():find("mob", 1, true) then
+                local ctl = g:FindFirstChild("Controls") or g
+                for _, b in ipairs(ctl:GetDescendants()) do
+                    if b:IsA("GuiButton") then
+                        local n = b.Name:lower()
+                        for _, w in ipairs(words) do
+                            if n:find(w, 1, true) then
+                                if g.Enabled and b.Visible then return b end
+                                fallback = fallback or b
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return fallback
+    end
+    local function btnFire(b, which, only)
+        local pos = b.AbsolutePosition + b.AbsoluteSize / 2
+        local sigs = {Down = {"MouseButton1Down"}, Up = {"MouseButton1Up"},
+            Tap = {"MouseButton1Down", "MouseButton1Up", "Activated", "MouseButton1Click"}}
+        local n, total, names = 0, 0, {}
+        for _, sn in ipairs(sigs[which] or sigs.Tap) do
+            local sig = b[sn]
+            if getconnections then
+                local ok, cs = pcall(getconnections, sig)
+                if ok then
+                    for _, c in ipairs(cs) do
+                        total = total + 1
+                        local f = c.Function
+                        local okS, sc = pcall(function() return getfenv(f).script end)
+                        local nm = (okS and sc and sc.Name) or "?"
+                        if f and not nm:lower():find("skillcheck", 1, true) and (not only or only[nm]) and pcall(f, pos.X, pos.Y) then
+                            n = n + 1
+                            names[#names + 1] = nm
+                        end
+                    end
+                end
+            end
+            -- firesignal cuma kalo tombolnya bener-bener ga punya koneksi (biar ga nyenggol Skillcheck)
+            if total == 0 and firesignal and pcall(firesignal, sig, pos.X, pos.Y) then
+                n = n + 1
+                names[#names + 1] = "firesignal"
+            end
+        end
+        return n, table.concat(names, ",")
+    end
+
+    -- ===== Speed Boost + Moonwalk =====
+    -- Moonwalk (tahan tombol): badan muter HALUS (bukan snap) ke arah kebalik jalan, ditambah ayun kanan-kiri cepat
+    -- di atas heading itu -> animasi jalan maju tapi gerak mundur, kerasa kayak trik moonwalk beneran.
+    local fbGui, fbBtn, mwReg, mwBtnClear, mwBtnBuild, mwSync
+    local drag = {input = nil, moved = false, from = nil, startPos = nil}
+    local function wrapPi(a)
+        return (a + math.pi) % (2 * math.pi) - math.pi
+    end
+    track(RS.Heartbeat:Connect(function(dt)
+        local sb, mw = X.sb, X.mw
+        -- failsafe: kalo event Ended telat/ilang, state input sendiri yang jadi patokan
+        if mw.held and drag and drag.input and drag.input.UserInputState == Enum.UserInputState.End then
+            mw.held, drag.input = false, nil
+            if mwSync then mwSync() end
+        end
+        local active = mw.latch or mw.held
+        if not (sb.on or active or mw.rot) then return end
+        local ch, hum, hrp = myChar()
+        if not ch then mw.yaw = nil return end
+        local md = hum.MoveDirection
+        local moving = md.Magnitude > 0.1 and not hum.Sit
+        if active then
+            if hum.AutoRotate then hum.AutoRotate = false end
+            mw.rot = true
+            local lv = hrp.CFrame.LookVector
+            if not mw.yaw then mw.yaw = math.atan2(-lv.X, -lv.Z) end
+            if moving then
+                mw.t = mw.t + dt
+                local target = math.atan2(md.X, md.Z) -- yaw arah KEBALIK gerak (look = -md)
+                mw.yaw = mw.yaw + wrapPi(target - mw.yaw) * (1 - math.exp(-dt * mw.smooth))
+                local wob = math.sin(mw.t * mw.freq * 2 * math.pi) * math.rad(mw.swing)
+                hrp.CFrame = CFrame.new(hrp.Position) * CFrame.Angles(0, mw.yaw + wob, 0)
+            end
+        else
+            mw.yaw = nil
+            if mw.rot then
+                mw.rot = false
+                hum.AutoRotate = true
+            end
+        end
+        if sb.on and moving then
+            hrp.CFrame = hrp.CFrame + md * (hum.WalkSpeed * sb.pct / 100 * dt)
+        end
+    end))
+
+    -- ===== Gate Auto Play: cuma jalan kalo lu Survivor yang BENERAN lagi main =====
+    -- roleOf() default-nya "survivor" kalo ga nemu team/atribut, jadi spectator & lobby ikut kebaca survivor.
+    -- Syarat: ada generator hidup di workspace, bukan spectator, ga lagi nonton orang lain, role survivor.
+    local mAt, mVal, mWhy = 0, false, "belum ada match"
+    local function inMatch()
+        local now = os.clock()
+        if now - mAt < 0.4 then return mVal, mWhy end
+        mAt = now
+        local live = false
+        for g in pairs(found.generator) do
+            if g.Parent and g:IsDescendantOf(workspace) then live = true break end
+        end
+        local okS, spec = pcall(isSpectator, lp)
+        local cam = workspace.CurrentCamera
+        local cs = cam and cam.CameraSubject
+        local ch = lp.Character
+        local watching = false
+        if cs and ch and not cs:IsDescendantOf(ch) then
+            local mdl = cs:FindFirstAncestorOfClass("Model")
+            local owner = mdl and Players:GetPlayerFromCharacter(mdl)
+            watching = owner ~= nil and owner ~= lp
+        end
+        if not live then mVal, mWhy = false, "belum ada match"
+        elseif okS and spec then mVal, mWhy = false, "lagi spectator"
+        elseif watching then mVal, mWhy = false, "lagi nonton orang lain"
+        elseif lp:GetAttribute("RoundSurvivor") == false then mVal, mWhy = false, "bukan survivor ronde ini"
+        elseif myRole() ~= "survivor" then mVal, mWhy = false, "bukan Survivor"
+        else mVal, mWhy = true, "" end
+        return mVal, mWhy
+    end
+
+    -- arah kabur: coba 8 arah, pilih yang paling lowong + paling jauh dari Killer (bukan lurus nabrak tembok)
+    local fleeRP = RaycastParams.new()
+    fleeRP.FilterType = Enum.RaycastFilterType.Exclude
+    fleeRP.RespectCanCollide = true
+    local function fleeDir(ch, hrp, away, prev)
+        local ex = {ch}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p.Character then ex[#ex + 1] = p.Character end
+        end
+        fleeRP.FilterDescendantsInstances = ex
+        local best, bestScore = away, -math.huge
+        for i = 0, 7 do
+            local dir = CFrame.Angles(0, math.rad(i * 45), 0):VectorToWorldSpace(away)
+            local r = workspace:Raycast(hrp.Position, dir * 30, fleeRP)
+            local score = (r and r.Distance or 30) + dir:Dot(away) * 20 + (prev and dir:Dot(prev) * 10 or 0)
+            if score > bestScore then best, bestScore = dir, score end
+        end
+        return best
+    end
+
+    -- ===== Tombol melayang ↑↓ (toggle moonwalk, bisa digeser) =====
+    mwSync = function()
+        if not fbBtn then return end
+        local on = X.mw.latch or X.mw.held
+        if X.mw.move then
+            fbBtn.BackgroundColor3 = Color3.fromRGB(60, 90, 160)
+            fbBtn.TextColor3 = Color3.fromRGB(240, 240, 240)
+        else
+            fbBtn.BackgroundColor3 = on and Color3.fromRGB(245, 245, 245) or Color3.fromRGB(28, 28, 28)
+            fbBtn.TextColor3 = on and Color3.fromRGB(12, 12, 12) or Color3.fromRGB(240, 240, 240)
+        end
+    end
+    mwBtnClear = function()
+        drag.input = nil
+        X.mw.held = false
+        if fbGui then pcall(function() fbGui:Destroy() end) end
+        fbGui, fbBtn = nil, nil
+    end
+    mwBtnBuild = function()
+        mwBtnClear()
+        if not X.mw.btn or not running then return end
+        local g = Instance.new("ScreenGui")
+        g.Name = "CUQYFun"
+        g.ResetOnSpawn = false
+        g.IgnoreGuiInset = true
+        g.DisplayOrder = 21
+        attach(g)
+        fbGui = g
+        local cam = workspace.CurrentCamera
+        local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
+        local b = Instance.new("TextButton")
+        b.Name = "MW"
+        b.Size = UDim2.fromOffset(52, 52)
+        b.Position = X.mw.pos or UDim2.fromOffset(math.max(0, vp.X - 96), math.floor(vp.Y * 0.5))
+        b.AutoButtonColor = false
+        b.Active = true
+        b.Text = "\u{2191}\u{2193}"
+        b.TextSize = 24
+        b.Font = Enum.Font.SourceSansBold
+        b.BorderSizePixel = 0
+        local uc = Instance.new("UICorner")
+        uc.CornerRadius = UDim.new(0.5, 0)
+        uc.Parent = b
+        local st = Instance.new("UIStroke")
+        st.Color = Color3.fromRGB(90, 90, 90)
+        st.Thickness = 1.5
+        st.Parent = b
+        b.Parent = g
+        fbBtn = b
+        mwSync()
+        b.InputBegan:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+                drag.input, drag.moved = i, false
+                drag.from, drag.startPos = i.Position, b.AbsolutePosition
+                if not X.mw.move then
+                    X.mw.held = true
+                    mwSync()
+                end
+            end
+        end)
+    end
+    -- listener global dibuat sekali; pakai input object yang sama biar jempol joystick ga ikut narik tombol
+    track(UIS.InputChanged:Connect(function(i)
+        local d = drag.input
+        if not d or not fbBtn or not X.mw.move then return end
+        local isMouse = d.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseMovement
+        if not (isMouse or i == d) then return end
+        local delta = i.Position - drag.from
+        local cam = workspace.CurrentCamera
+        local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
+        local x = math.clamp(drag.startPos.X + delta.X, 0, math.max(0, vp.X - 52))
+        local y = math.clamp(drag.startPos.Y + delta.Y, 0, math.max(0, vp.Y - 52))
+        fbBtn.Position = UDim2.fromOffset(x, y)
+        X.mw.pos = fbBtn.Position
+    end))
+    track(UIS.InputEnded:Connect(function(i)
+        local d = drag.input
+        if not d then return end
+        if i == d or (d.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseButton1) then
+            drag.input = nil
+            if X.mw.held then
+                X.mw.held = false
+                mwSync()
+            end
+        end
+    end))
+
+    -- ===== Auto Play (Survivor): generator terdekat -> repair -> exit gate, menghindar kalau Killer dekat =====
+    local ap = X.ap
+    local apLbl
+
+    local function apBtnUp()
+        local b = ap.btn
+        ap.btn = nil
+        if b and b.Parent then pcall(btnFire, b, "Up") end
+    end
+    local function apRelease()
+        local p = ap.held
+        ap.held = nil
+        if p then pcall(function() p:InputHoldEnd() end) end
+        apBtnUp()
+    end
+
+    -- Jalur dihitung di thread terpisah (ComputeAsync yield -> dulu karakter berhenti tiap re-path = "sendat"),
+    -- gerak sebenernya diurus apSteer di Heartbeat: selalu ngarah ke titik look-ahead ~9 stud di depan.
+    local function apRepath(hrp, pos)
+        if ap.computing then return end
+        ap.computing = true
+        local from = hrp.Position
+        task.spawn(function()
+            local path = PathfindingService:CreatePath({AgentRadius = 2, AgentHeight = 5, AgentCanJump = true})
+            local ok = pcall(function() path:ComputeAsync(from, pos) end)
+            if ok and path.Status == Enum.PathStatus.Success then
+                ap.wps, ap.wi = path:GetWaypoints(), 2
+            else
+                ap.wps = nil
+            end
+            ap.wpsGoal, ap.pathAt, ap.computing = pos, os.clock(), false
+        end)
+    end
+    local function apGoTo(hum, hrp, pos)
+        local now = os.clock()
+        if now - ap.walkAt > 1 then ap.sprN = 0 end -- segmen jalan baru
+        ap.dest, ap.walkAt = pos, now
+        local goalMoved = (not ap.wpsGoal) or (ap.wpsGoal - pos).Magnitude > 6
+        local pathEnded = ap.wps and ap.wi > #ap.wps
+        if goalMoved or ((not ap.wps or pathEnded) and now - ap.pathAt > 1.5) then
+            apRepath(hrp, pos)
+        end
+        -- deteksi nyangkut: 2 detik hampir ga gerak -> lompat + hitung ulang jalur
+        if now - ap.lastCheck > 2 then
+            if ap.lastPos and (hrp.Position - ap.lastPos).Magnitude < 1.5 then
+                hum.Jump = true
+                ap.wps = nil
+                ap.pathAt = 0
+            end
+            ap.lastPos, ap.lastCheck = hrp.Position, now
+        end
+    end
+    local steerAt = 0
+    track(RS.Heartbeat:Connect(function()
+        if not ap.on or not ap.dest then return end
+        local now = os.clock()
+        if now - ap.walkAt > 0.4 or now - steerAt < 0.03 then return end
+        steerAt = now
+        local ch, hum, hrp = myChar()
+        if not ch then return end
+        local pos = hrp.Position
+        local function hd(v) return Vector3.new(v.X - pos.X, 0, v.Z - pos.Z).Magnitude end
+        local wps, target = ap.wps, ap.dest
+        if wps and #wps > 0 then
+            local n = #wps
+            local wi = math.clamp(ap.wi, 1, n)
+            while wi < n and (hd(wps[wi].Position) < 3 or hd(wps[wi + 1].Position) < hd(wps[wi].Position)) do wi = wi + 1 end
+            ap.wi = wi
+            local j = wi
+            while j < n and hd(wps[j + 1].Position) < 9
+                and wps[j + 1].Action ~= Enum.PathWaypointAction.Jump and wps[j].Action ~= Enum.PathWaypointAction.Jump do
+                j = j + 1
+            end
+            target = wps[j].Position
+            if wps[wi].Action == Enum.PathWaypointAction.Jump and hd(wps[wi].Position) < 5 then hum.Jump = true end
+        end
+        hum:MoveTo(target)
+    end))
+    -- lari: pencet tombol sprint game cuma kalo lagi jalan tapi atribut Sprinting belum true (maks 3x per segmen)
+    local function apSprint(ch, hrp)
+        if not ap.sprint or ch:GetAttribute("Sprinting") == true or ap.sprN >= 3 then return end
+        local now = os.clock()
+        if now - ap.sprT < 1.2 then return end
+        local v = hrp.AssemblyLinearVelocity
+        if Vector3.new(v.X, 0, v.Z).Magnitude < 3 then return end
+        ap.sprT, ap.sprN = now, ap.sprN + 1
+        local b = findMobBtn({"sprint"})
+        if b then pcall(btnFire, b, "Tap") end
+    end
+
+    local function apStep()
+        local ch, hum, hrp = myChar()
+        if not ch then setLbl(apLbl, "Status: karakter belum hidup") return end
+        local playing, why = inMatch()
+        if not playing then
+            apRelease()
+            ap.wps, ap.goal, ap.mode, ap.goalInst, ap.fleePt = nil, nil, "work", nil, nil
+            if ap.active then
+                ap.active = false
+                pcall(function() hum:MoveTo(hrp.Position) end)
+            end
+            setLbl(apLbl, "Status: nunggu match (" .. why .. ")")
+            return
+        end
+        ap.active = true
+        local ks = killers()
+        local okS, key = pcall(survivorState, lp, ch, hum, hrp, ks)
+        if okS and (key == "hooked" or key == "knocked") then
+            apRelease()
+            setLbl(apLbl, key == "hooked" and "Status: lagi digantung" or "Status: lagi jatuh")
+            return
+        end
+        local now = os.clock()
+        local k, kd = nearestKiller(hrp.Position)
+        local outR = ap.flee * 1.5
+        -- STATE: work <-> flee dengan histeresis. Masuk flee di jarak `flee`, baru balik kerja kalo Killer udah
+        -- > flee*1.5 DAN minimal 2.5 detik. Sebelumnya batasnya 1 angka, jadi bolak-balik di garis itu.
+        if k and kd <= ap.flee and ap.mode ~= "flee" then
+            apRelease()
+            ap.mode, ap.fleeUntil, ap.fleePt, ap.goalInst = "flee", now + 2.5, nil, nil
+            ap.gateT, ap.faced = nil, nil
+        end
+        if ap.mode == "flee" and not k then ap.mode, ap.fleePt = "work", nil end
+        if ap.mode == "flee" then
+            if kd <= outR then ap.fleeUntil = math.max(ap.fleeUntil, now + 1) end
+            if now >= ap.fleeUntil then
+                ap.mode, ap.fleePt = "work", nil
+            else
+                apRelease()
+                ap.wps = nil
+                -- titik kabur di-commit ~1.2 detik, bukan dihitung ulang tiap langkah
+                if not ap.fleePt or now - ap.fleeAt > 1.2 or (hrp.Position - ap.fleePt).Magnitude < 4 then
+                    local away = hrp.Position - k.hrp.Position
+                    away = Vector3.new(away.X, 0, away.Z)
+                    if away.Magnitude < 0.1 then away = Vector3.new(1, 0, 0) end
+                    local dir = fleeDir(ch, hrp, away.Unit, ap.fleeVec)
+                    ap.fleeVec, ap.fleePt, ap.fleeAt = dir, hrp.Position + dir * 40, now
+                end
+                ap.walkAt = 0
+                hum:MoveTo(ap.fleePt)
+                if now - ap.fleeAt < 0.5 then ap.sprN = 0 end
+                apSprint(ch, hrp)
+                setLbl(apLbl, "Status: menghindar dari Killer (" .. math.floor(kd) .. "m)")
+                return
+            end
+        end
+        -- pilih target: generator yang AMAN (jauh dari Killer), dan tetep di target yang sama sampai selesai
+        local function safe(p)
+            return not k or (p - k.hrp.Position).Magnitude > ap.flee * 1.1
+        end
+        -- survivor lain yang kena hit (bukan jatuh/digantung -> itu butuh pickup, bukan heal), dipilih kalau lebih deket dari generator
+        local function nearestInjured(pos)
+            local best, bestD
+            for _, pl in ipairs(Players:GetPlayers()) do
+                if pl ~= lp then
+                    local c = pl.Character
+                    local h = c and c:FindFirstChildOfClass("Humanoid")
+                    local hp = c and c:FindFirstChild("HumanoidRootPart")
+                    if c and h and hp and h.Health > 0 then
+                        local okS, key = pcall(survivorState, pl, c, h, hp, ks)
+                        if okS and key == "injured" and safe(hp.Position) then
+                            local d = (hp.Position - pos).Magnitude
+                            if not bestD or d < bestD then best, bestD = hp, d end
+                        end
+                    end
+                end
+            end
+            return best, bestD
+        end
+        local goalInst, goalKind, goalD
+        local sticky = ap.goalInst
+        if ap.heal and sticky and sticky.Parent and ap.goalKind == "heal" then
+            local okS, key = pcall(survivorState, nil, sticky.Parent, sticky.Parent:FindFirstChildOfClass("Humanoid"), sticky, ks)
+            if okS and key == "injured" and safe(sticky.Position) then
+                goalInst, goalKind, goalD = sticky, "heal", (sticky.Position - hrp.Position).Magnitude
+            end
+        end
+        if not goalInst and ap.heal then
+            local hp, d = nearestInjured(hrp.Position)
+            if hp then goalInst, goalKind, goalD = hp, "heal", d end
+        end
+        if not goalInst and sticky and sticky.Parent and ap.goalKind == "gen" then
+            local okG, _, done = pcall(genProgress, sticky)
+            local sp = posOf(sticky)
+            if okG and not done and sp and safe(sp) then
+                goalInst, goalKind, goalD = sticky, "gen", (sp - hrp.Position).Magnitude
+            end
+        end
+        local anyGen = false
+        if not goalInst then
+            goalD = math.huge
+            for inst in pairs(found.generator) do
+                if inst.Parent then
+                    local okG, _, done = pcall(genProgress, inst)
+                    if okG and not done then
+                        anyGen = true
+                        local pos = posOf(inst)
+                        if pos and safe(pos) then
+                            local d = (pos - hrp.Position).Magnitude
+                            if d < goalD then goalInst, goalKind, goalD = inst, "gen", d end
+                        end
+                    end
+                end
+            end
+        else
+            anyGen = true
+        end
+        if not goalInst and anyGen then
+            apRelease()
+            ap.wps = nil
+            hum:MoveTo(hrp.Position)
+            setLbl(apLbl, "Status: semua generator deket Killer, nunggu")
+            return
+        end
+        if not goalInst then
+            for inst in pairs(found.gate) do
+                if inst.Parent then
+                    local pos = posOf(inst)
+                    if pos then
+                        local d = (pos - hrp.Position).Magnitude
+                        if d < goalD then goalInst, goalKind, goalD = inst, "gate", d end
+                    end
+                end
+            end
+        end
+        ap.goalInst, ap.goalKind = goalInst, goalKind
+        if not goalInst then
+            apRelease()
+            setLbl(apLbl, "Status: generator/gate belum ketemu")
+            return
+        end
+        local pos, reach = workPoint(goalInst, goalKind, hrp.Position)
+        pos = pos or posOf(goalInst)
+        local dW = Vector3.new(pos.X - hrp.Position.X, 0, pos.Z - hrp.Position.Z).Magnitude
+        if dW > reach then
+            apRelease()
+            ap.faced = nil
+            apGoTo(hum, hrp, pos)
+            apSprint(ch, hrp)
+            setLbl(apLbl, goalKind == "gen" and "Status: menuju generator"
+                or goalKind == "heal" and ("Status: menuju " .. (goalInst.Parent and goalInst.Parent.Name or "teman"))
+                or "Status: menuju exit gate")
+            return
+        end
+        ap.lastPos = nil
+        ap.walkAt = 0 -- udah nyampe: steering berhenti
+        -- hadap generator sekali tiap nyampe
+        if goalKind == "gen" and ap.faced ~= goalInst then
+            ap.faced = goalInst
+            local c = posOf(goalInst)
+            if c then pcall(function() hrp.CFrame = CFrame.lookAt(hrp.Position, Vector3.new(c.X, hrp.Position.Y, c.Z)) end) end
+        end
+        -- gate: tuas ditekan, 6 detik kemudian jalan keluar
+        if goalKind == "gate" and not ap.gateT then ap.gateT = now end
+        if goalKind == "gate" and now - ap.gateT > 6 then
+            apRelease()
+            hum:MoveTo(posOf(goalInst) or pos)
+            setLbl(apLbl, "Status: jalan lewat exit gate")
+            return
+        end
+        -- ProximityPrompt kalo ada (di build ini ga ada: interaksi lewat tombol action)
+        local p = ap.held
+        if not (p and p.Parent and p.Enabled) then
+            if p then
+                ap.held = nil
+                pcall(function() p:InputHoldEnd() end)
+            end
+            local pwords = goalKind == "gen" and {"repair", "fix", "perbaik"}
+                or goalKind == "heal" and {"heal", "bandage", "rawat"}
+                or {"open", "exit", "buka"}
+            p = pickPrompt(goalInst, pwords)
+            if p then
+                ap.held = p
+                if not pcall(function() p:InputHoldBegin() end) then
+                    ap.held = nil
+                    pressPrompt(p)
+                end
+            end
+        end
+        if not ap.held then
+            -- tombol action HP -> handler SurvivorController. Ditekan sekali; ditekan lagi HANYA kalo gen ga lagi diperbaiki
+            -- (PlayersRepairingCount = 0, atau progress mandek 3 detik), biar ga ke-toggle bolak-balik.
+            -- heal: BELUM ADA atribut progress yang terverifikasi di scan, jadi cuma ditekan 1x lalu dibiarkan
+            -- sampai target sembuh/ganti/keluar jangkauan. Kalau ternyata harus ditekan ulang, kasih tau buat disesuaikan.
+            local b = findMobBtn({"action"})
+            if b then
+                local need = ap.btn ~= b
+                if not need and goalKind == "gen" and now - ap.btnT > 1.5 then
+                    local cnt = tonumber(goalInst:GetAttribute("PlayersRepairingCount")) or 0
+                    local pr = select(1, genProgress(goalInst)) or 0
+                    if cnt == 0 or (now - ap.btnT > 3 and pr <= ap.btnProg + 0.0005) then need = true end
+                end
+                if need then
+                    local n, who = btnFire(b, "Down", ONLY_SURV)
+                    if n > 0 then
+                        ap.btn, ap.btnWho, ap.btnT = b, who, now
+                        ap.btnProg = select(1, genProgress(goalInst)) or 0
+                    end
+                end
+            end
+        elseif ap.btn then
+            apBtnUp()
+        end
+        if ap.held or ap.btn then
+            local via = ap.btn and (" via tombol " .. ap.btn.Name .. " [" .. tostring(ap.btnWho) .. "]") or ""
+            local base = goalKind == "gen" and "Status: memperbaiki generator"
+                or goalKind == "heal" and ("Status: menyembuhkan " .. (goalInst.Parent and goalInst.Parent.Name or "teman"))
+                or "Status: membuka exit gate"
+            setLbl(apLbl, base .. via)
+        else
+            hum:MoveTo(hrp.Position)
+            local nm = goalKind == "heal" and (goalInst.Parent and goalInst.Parent.Name or "teman") or goalInst.Name
+            setLbl(apLbl, "Status: tombol action ga kepencet di " .. nm .. "")
+        end
+    end
+
+    local function apLoop()
+        while running and ap.on do
+            local ok, err = pcall(apStep)
+            if not ok then setLbl(apLbl, "Status: error " .. tostring(err):sub(1, 40)) end
+            task.wait(0.1)
+        end
+        ap.thread = nil
+        apRelease()
+    end
+
+    local function apSet(v)
+        ap.on = v and true or false
+        if ap.on then
+            if not ap.thread then ap.thread = task.spawn(apLoop) end
+        else
+            apRelease()
+            ap.wps, ap.goal, ap.mode, ap.goalInst, ap.fleePt = nil, nil, "work", nil, nil
+            local ch, hum, hrp = myChar()
+            if hum then pcall(function() hum:MoveTo(hrp.Position) end) end
+            setLbl(apLbl, "Status: mati")
+        end
+    end
+
+    -- ===== Crosshair custom (dibangun dari Frame, tanpa asset ID) =====
+    local CH_COL = {
+        Putih = Color3.fromRGB(255, 255, 255), Merah = Color3.fromRGB(255, 60, 60),
+        Hijau = Color3.fromRGB(60, 255, 120), Biru = Color3.fromRGB(70, 150, 255),
+        Kuning = Color3.fromRGB(255, 235, 0), Cyan = Color3.fromRGB(0, 230, 255),
+        Pink = Color3.fromRGB(255, 105, 180),
+    }
+    local chGui = nil
+    local function chClear()
+        if chGui then
+            pcall(function() chGui:Destroy() end)
+            chGui = nil
+        end
+    end
+    local function chBuild()
+        chClear()
+        local c = X.ch
+        if not c.on or not running then return end
+        local col = CH_COL[c.color] or CH_COL.Putih
+        local g = Instance.new("ScreenGui")
+        g.Name = "CUQYCrosshair"
+        g.ResetOnSpawn = false
+        g.IgnoreGuiInset = true
+        g.DisplayOrder = 20
+        attach(g)
+        chGui = g
+        local root = Instance.new("Frame")
+        root.Name = "Root"
+        root.BackgroundTransparency = 1
+        root.AnchorPoint = Vector2.new(0.5, 0.5)
+        root.Position = UDim2.new(0.5, c.ox, 0.5, c.oy)
+        root.Size = UDim2.fromOffset(0, 0)
+        root.Parent = g
+        local function piece(w, h, x, y, rot, round, plain)
+            local f = Instance.new("Frame")
+            f.BackgroundColor3 = col
+            f.BorderSizePixel = 0
+            f.AnchorPoint = Vector2.new(0.5, 0.5)
+            f.Size = UDim2.fromOffset(w, h)
+            f.Position = UDim2.fromOffset(x, y)
+            f.Rotation = rot or 0
+            if not plain then
+                local st = Instance.new("UIStroke")
+                st.Color = Color3.fromRGB(0, 0, 0)
+                st.Thickness = 1
+                st.Transparency = 0.4
+                st.Parent = f
+            end
+            if round then
+                local uc = Instance.new("UICorner")
+                uc.CornerRadius = UDim.new(0.5, 0)
+                uc.Parent = f
+            end
+            f.Parent = root
+            return f
+        end
+        local L, T, G = c.size, c.thick, c.gap
+        local style = c.style
+        if style == "Plus" or style == "Plus + titik" then
+            piece(T, L, 0, -(G + L / 2))
+            piece(T, L, 0, G + L / 2)
+            piece(L, T, -(G + L / 2), 0)
+            piece(L, T, G + L / 2, 0)
+            if style == "Plus + titik" then piece(T + 1, T + 1, 0, 0, 0, true) end
+        elseif style == "Titik" then
+            piece(T * 2, T * 2, 0, 0, 0, true)
+        elseif style == "Silang (X)" then
+            piece(T, L * 2, 0, 0, 45)
+            piece(T, L * 2, 0, 0, -45)
+        elseif style == "Lingkaran" then
+            local ring = piece(L * 2, L * 2, 0, 0, 0, true, true)
+            ring.BackgroundTransparency = 1
+            local rs = Instance.new("UIStroke")
+            rs.Color = col
+            rs.Thickness = T
+            rs.Parent = ring
+        end
+    end
+
+    -- ===== UI =====
+    local cAP = tSv:Group("Auto Play (survivor)", 1)
+    apLbl = cAP:Label("Status: mati")
+    cAP:Toggle("AP_On", "Auto Play", false, function(v) apSet(v) end)
+    cAP:Toggle("AP_Sprint", "Lari otomatis (sprint)", true, function(v) ap.sprint = v end)
+    cAP:Toggle("AP_Heal", "Heal teman (belum diuji)", false, function(v) ap.heal = v end)
+    cAP:Slider("AP_Flee", "Jarak menghindar Killer", 15, 90, 45, 5, function(v) ap.flee = v end, "m")
+    cAP:Label("Skill check (F6) biarin ON biar repair jalan. Heal belum dikonfirmasi.")
+
+    local cMW = tMs:Group("Fun menu", 1)
+    cMW:Toggle("MW_On", "Moonwalk (nyala terus)", false, function(v) X.mw.latch = v mwSync() end)
+    cMW:Toggle("MW_Btn", "Tombol ↑↓ di layar", true, function(v) X.mw.btn = v mwBtnBuild() end)
+    cMW:Toggle("MW_Move", "Mode geser tombol", false, function(v) X.mw.move = v mwSync() end)
+    cMW:Slider("MW_Swing", "Ayun kanan-kiri", 0, 60, 28, 2, function(v) X.mw.swing = v end, "°")
+    cMW:Slider("MW_Freq", "Kecepatan ayun", 3, 16, 8, 1, function(v) X.mw.freq = v end, "Hz")
+    cMW:Slider("MW_Smooth", "Kehalusan putar", 6, 30, 14, 1, function(v) X.mw.smooth = v end)
+    cMW:Label("Tahan tombol ↑↓ buat moonwalk. Mode geser buat mindahin tombol.")
+    X.mw.btn = true
+    mwBtnBuild()
+
+    local cSB = tMs:Group("Speed boost", 1)
+    cSB:Toggle("SB_On", "Speed Boost", false, function(v) X.sb.on = v end)
+    cSB:Slider("SB_Pct", "Tambahan kecepatan", 5, 100, 15, 5, function(v) X.sb.pct = v end, "%")
+    cSB:Label("Geser lewat CFrame. Pakai kecil, server bisa deteksi.")
+
+    local cCH = tMs:Group("Crosshair custom", 2)
+    cCH:Toggle("CH_On", "Crosshair", false, function(v) X.ch.on = v chBuild() end)
+    cCH:Dropdown("CH_Style", "Bentuk", {"Plus", "Plus + titik", "Titik", "Silang (X)", "Lingkaran"}, "Plus", function(v) X.ch.style = v chBuild() end)
+    cCH:Dropdown("CH_Color", "Warna", {"Putih", "Merah", "Hijau", "Biru", "Kuning", "Cyan", "Pink"}, "Putih", function(v) X.ch.color = v chBuild() end)
+    cCH:Slider("CH_Size", "Ukuran", 4, 40, 12, 1, function(v) X.ch.size = v chBuild() end, "px")
+    cCH:Slider("CH_Thick", "Ketebalan", 1, 6, 2, 1, function(v) X.ch.thick = v chBuild() end, "px")
+    cCH:Slider("CH_Gap", "Celah tengah", 0, 20, 4, 1, function(v) X.ch.gap = v chBuild() end, "px")
+    cCH:Slider("CH_X", "Geser horizontal", -150, 150, 0, 1, function(v) X.ch.ox = v chBuild() end, "px")
+    cCH:Slider("CH_Y", "Geser vertikal", -150, 150, 0, 1, function(v) X.ch.oy = v chBuild() end, "px")
+
+    mwReg = Reg["MW_On"]
+    -- toggle yang menghasilkan input / gerak tidak ikut disimpan di config
+    for _, id in ipairs({"AP_On", "MW_On", "MW_Move", "SB_On"}) do
+        Reg[id] = nil
+    end
+
+    S.xRestore = function()
+        X.sb.on, X.mw.latch, X.mw.held = false, false, false
+        apSet(false)
+        chClear()
+        mwBtnClear()
+        local _, mhum = myChar()
+        if mhum and X.mw.rot then mhum.AutoRotate = true end
+        X.mw.rot = false
+    end
+end, function(e) warn("[CUQY] Extras gagal dipasang: " .. tostring(e)) end)
+
+-- ===== Veil lock: ESP target ke-LOCK setelah tombol lempar tombak ditahan >= batas =====
+-- Target = survivor yang bakal dipilih Silent Veil. Lingkaran = sudut bidik Silent Veil. Visual aja (ESP + lingkaran).
+xpcall(function()
+    local RSv = RS
+    local UISv = game:GetService("UserInputService")
+
+    -- ---------- pelacak tahan tombol lempar ----------
+    local H = {t0 = nil, t1 = nil, name = nil, learn = nil, learning = false}
+    S.hold = H
+    local LFILE = BASE .. "spearbtn.txt"
+    if isfile and readfile then
+        local okF, has = pcall(isfile, LFILE)
+        if okF and has then
+            local okR, t = pcall(readfile, LFILE)
+            if okR and type(t) == "string" and t ~= "" then H.learn = t end
+        end
+    end
+    -- tombol HP yang jelas bukan lempar tombak
+    local EXCL = {"survivor", "attack", "atk", "action", "vault", "drop", "crouch", "sprint", "emote", "chat", "interact", "carry", "hook", "jump", "menu", "pause"}
+    local function candidate(id)
+        if H.learn then return id == H.learn end
+        if id:sub(1, 4) == "key:" then return true end
+        -- HP: tombol ability killer = Controls.move1 / move2 (dari scan tombol HP pas jadi Slasher; Veil belum discan)
+        local leaf = (id:match("[^%.]+$") or id):lower()
+        if leaf:find("^move%d") or leaf:find("abil", 1, true) then return true end
+        local n = id:lower()
+        for _, w in ipairs(EXCL) do
+            if n:find(w, 1, true) then return false end
+        end
+        return true
+    end
+    local function pressed(id)
+        if S.onBtn then pcall(S.onBtn, id, true) end
+        if H.learning then
+            H.learning = false
+            H.learn = id
+            if writefile then pcall(writefile, LFILE, id) end
+            notify("Veil lock", "Tombol lempar direkam: " .. id)
+            return
+        end
+        if candidate(id) then H.t0, H.t1, H.name = os.clock(), nil, id end
+    end
+    local function released(id)
+        if S.onBtn then pcall(S.onBtn, id, false) end
+        if H.name == id and H.t0 and not H.t1 then H.t1 = os.clock() end
+    end
+    local hooked = setmetatable({}, {__mode = "k"})
+    local function hookBtn(b)
+        if hooked[b] or not b:IsA("GuiButton") then return end
+        local g = b:FindFirstAncestorOfClass("ScreenGui")
+        if not (g and g.Name:lower():find("mob", 1, true)) then return end
+        hooked[b] = true
+        local id = "btn:" .. (b:GetFullName():gsub("^.*PlayerGui%.", ""))
+        b.InputBegan:Connect(function(i)
+            local t = i.UserInputType
+            if t == Enum.UserInputType.Touch or t == Enum.UserInputType.MouseButton1 then pressed(id) end
+        end)
+        b.InputEnded:Connect(function(i)
+            local t = i.UserInputType
+            if t == Enum.UserInputType.Touch or t == Enum.UserInputType.MouseButton1 then released(id) end
+        end)
+    end
+    local function scanMob()
+        for _, g in ipairs(pg:GetChildren()) do
+            if g:IsA("ScreenGui") and g.Name:lower():find("mob", 1, true) then
+                for _, d in ipairs(g:GetDescendants()) do hookBtn(d) end
+            end
+        end
+    end
+    scanMob()
+    track(pg.DescendantAdded:Connect(function(d) if d:IsA("GuiButton") then task.defer(hookBtn, d) end end))
+    task.spawn(function()
+        while running do task.wait(6) pcall(scanMob) end
+    end)
+    -- keyboard / gamepad: tombol ability dari atribut player (kb_ability1/2, pad_ability1/2)
+    local function keyId(i)
+        for _, a in ipairs({"kb_ability1", "kb_ability2", "pad_ability1", "pad_ability2"}) do
+            local v = lp:GetAttribute(a)
+            if type(v) == "string" and v ~= "" and (i.UserInputType.Name == v or i.KeyCode.Name == v) then return "key:" .. v end
+        end
+        return nil
+    end
+    track(UISv.InputBegan:Connect(function(i) local k = keyId(i) if k then pressed(k) end end))
+    track(UISv.InputEnded:Connect(function(i) local k = keyId(i) if k then released(k) end end))
+    -- durasi tahan (detik), nil kalo ga ada tahan yang relevan. held = masih ditahan
+    function H.dur()
+        if not H.t0 then return nil end
+        local now = os.clock()
+        if not H.t1 then
+            local d = now - H.t0
+            if d > 15 then return nil end -- event lepas ilang -> anggap basi
+            return d, true
+        end
+        if now - H.t1 < 0.7 then return H.t1 - H.t0, false end
+        return nil
+    end
+    S.holdDur = function() return (H.dur()) end
+
+    -- ---------- visual ----------
+    local VL = {
+        on = true, show = true, veilOnly = false,
+        colLock = Color3.fromRGB(255, 45, 45), colFov = Color3.fromRGB(255, 255, 255),
+        set = {}, tgt = nil,
+    }
+    S.vlock = VL
+    local gui, circ, stroke
+    local function circClear()
+        if gui then pcall(function() gui:Destroy() end) end
+        gui, circ, stroke = nil, nil, nil
+    end
+    local function circBuild()
+        circClear()
+        if not VL.show then return end
+        local g = Instance.new("ScreenGui")
+        g.Name = "CUQYVeil"
+        g.ResetOnSpawn = false
+        g.IgnoreGuiInset = true
+        g.DisplayOrder = 20
+        attach(g)
+        local f = Instance.new("Frame")
+        f.AnchorPoint = Vector2.new(0.5, 0.5)
+        f.Position = UDim2.fromScale(0.5, 0.5)
+        f.Size = UDim2.fromOffset(200, 200)
+        f.BackgroundTransparency = 1
+        f.BorderSizePixel = 0
+        f.Visible = false
+        pcall(function() f.Interactable = false end)
+        local uc = Instance.new("UICorner")
+        uc.CornerRadius = UDim.new(0.5, 0)
+        uc.Parent = f
+        local st = Instance.new("UIStroke")
+        st.Thickness = 2
+        st.Transparency = 0.25
+        st.Color = VL.colFov
+        st.Parent = f
+        f.Parent = g
+        gui, circ, stroke = g, f, st
+    end
+    -- radius px dari sudut bidik Silent Veil (sudut kamera -> piksel)
+    local function circR()
+        if S.svPovR then return S.svPovR() end
+        return 150
+    end
+    local function paint(plr, st)
+        local v = pvis[plr]
+        if not (v and v.hl and v.hl.Parent) then return end
+        local c = (st == "lock") and VL.colLock or v.baseCol
+        if c then v.hl.FillColor, v.hl.OutlineColor = c, c end
+    end
+
+    local actAt, actV = 0, false
+    local function active()
+        local now = os.clock()
+        if now - actAt < 0.5 then return actV end
+        actAt = now
+        actV = VL.on and not S.lobby and roleOf(lp) == "killer" and S.awake("veil")
+            and (not VL.veilOnly or (S.svIsVeil and S.svIsVeil()))
+        return actV
+    end
+
+    local vlLbl, infoLbl
+    local lastTxt, lastInfo, lastT, pickT = "", "", 0, 0
+    track(RSv.RenderStepped:Connect(function()
+        local now = os.clock()
+        if now - lastT < 0.033 then return end
+        lastT = now
+        if not active() then
+            if circ then circ.Visible = false end
+            if next(VL.set) then
+                local old = VL.set
+                VL.set = {}
+                for plr in pairs(old) do paint(plr, nil) end
+            end
+            return
+        end
+        local ch = lp.Character
+        local charging = ch and ch:GetAttribute("VeilSpearCharging") and true or false
+        local ev = ch and ch:GetAttribute("EmpoweredSpear")
+        local empowered = ev ~= nil and ev ~= false and ev ~= 0
+        local newSet = {}
+        if charging then
+            if now - pickT > 0.12 then
+                pickT = now
+                local hrp = S.svTarget and S.svTarget()
+                VL.tgt = hrp and hrp.Parent and Players:GetPlayerFromCharacter(hrp.Parent) or nil
+            end
+            if VL.tgt and pvis[VL.tgt] then newSet[VL.tgt] = "lock" end
+        else
+            VL.tgt = nil
+            S.sv.cur = nil
+        end
+        local old = VL.set
+        VL.set = newSet
+        for plr, st in pairs(newSet) do if old[plr] ~= st then paint(plr, st) end end
+        for plr in pairs(old) do if not newSet[plr] then paint(plr, nil) end end
+        if circ then
+            circ.Visible = true
+            local r = circR()
+            if math.abs(circ.AbsoluteSize.X / 2 - r) > 2 then circ.Size = UDim2.fromOffset(r * 2, r * 2) end
+            local c = VL.colFov
+            if charging then c = empowered and VL.colLock or VL.colFov:Lerp(VL.colLock, 0.5) end
+            if stroke.Color ~= c then stroke.Color = c end
+        end
+        if vlLbl then
+            local t
+            if charging and VL.tgt then
+                t = (empowered and "LOCK (tembus tembok): " or "LOCK: ") .. tostring(VL.tgt.DisplayName)
+            elseif charging then
+                t = empowered and "Siap, tapi ga ada target di POV" or "Nahan... ga ada target di POV"
+            else
+                t = "Siap: tahan tombol lempar"
+            end
+            if t ~= lastTxt then lastTxt = t vlLbl.Text = t end
+        end
+    end))
+
+    -- ---------- UI ----------
+    local cVL = tKill:Group("Veil lock", 2)
+    vlLbl = cVL:Label("Siap: tahan tombol lempar")
+    cVL:Label("Lingkaran = POV Silent Veil. Survivor terdekat di dalamnya di-lock (merah) pas lempar.")
+    circBuild()
+
+    local prevRestore = S.xRestore
+    S.xRestore = function()
+        if prevRestore then pcall(prevRestore) end
+        VL.on = false
+        VL.set = {}
+        circClear()
+    end
+end, function(e) warn("[CUQY] Veil lock gagal dipasang: " .. tostring(e)) end)
+
+-- ===== Spectator counter =====
+-- Penanda (dari sampel 2026-11-29): kamera spectator disetel dari arah kamera target, bocor lewat atribut CamLook di karakter spectator.
+-- CamLook spectator = arah kamera kita dengan telat ~0.5-1 dtk. Dihitung nonton kita kalau CamLook-nya cocok (dot >= 0.985)
+-- dengan salah satu arah kamera kita dalam 2.5 dtk terakhir, di >= 60% dari 8 pengecekan terakhir (0.25 dtk/cek).
+-- Cuma diuji dengan 1 spectator. Kalau kita sendiri lagi spectator, hitungan dimatiin (spectator lain bisa nonton target yang sama).
+xpcall(function()
+    local SP = {on = true, count = 0, prev = 0, st = {}, hist = {}}
+    S.sp = SP
+    local tabM
+    for _, t in ipairs(S.tabList) do
+        if t.name == "Misc" then tabM = t break end
+    end
+    if not tabM then error("tab Misc ga ketemu") end
+
+    -- ---------- overlay: mata kecil + angka (bisa digeser) ----------
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "CUQYSpec"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.DisplayOrder = 21
+    attach(gui)
+    local box = Instance.new("Frame")
+    box.Size = UDim2.fromOffset(58, 26)
+    box.Position = UDim2.new(0.5, 60, 0, 54)
+    box.BackgroundColor3 = Color3.fromRGB(14, 14, 16)
+    box.BackgroundTransparency = 0.35
+    box.BorderSizePixel = 0
+    box.Active = true
+    box.Parent = gui
+    local bc = Instance.new("UICorner")
+    bc.CornerRadius = UDim.new(0, 13)
+    bc.Parent = box
+    local eye = Instance.new("Frame")
+    eye.Size = UDim2.fromOffset(18, 11)
+    eye.Position = UDim2.fromOffset(9, 7)
+    eye.BackgroundTransparency = 1
+    eye.Parent = box
+    local ec = Instance.new("UICorner")
+    ec.CornerRadius = UDim.new(0.5, 0)
+    ec.Parent = eye
+    local es = Instance.new("UIStroke")
+    es.Thickness = 1.5
+    es.Color = Color3.fromRGB(235, 235, 235)
+    es.Parent = eye
+    local pupil = Instance.new("Frame")
+    pupil.Size = UDim2.fromOffset(5, 5)
+    pupil.AnchorPoint = Vector2.new(0.5, 0.5)
+    pupil.Position = UDim2.fromScale(0.5, 0.5)
+    pupil.BackgroundColor3 = Color3.fromRGB(235, 235, 235)
+    pupil.BorderSizePixel = 0
+    pupil.Parent = eye
+    local pc = Instance.new("UICorner")
+    pc.CornerRadius = UDim.new(0.5, 0)
+    pc.Parent = pupil
+    local num = Instance.new("TextLabel")
+    num.Size = UDim2.fromOffset(24, 26)
+    num.Position = UDim2.fromOffset(30, 0)
+    num.BackgroundTransparency = 1
+    num.Font = Enum.Font.GothamBold
+    num.TextSize = 15
+    num.TextColor3 = Color3.fromRGB(235, 235, 235)
+    num.Text = "0"
+    num.Parent = box
+    local function paint(n)
+        local c = n > 0 and Color3.fromRGB(255, 60, 60) or Color3.fromRGB(235, 235, 235)
+        es.Color, pupil.BackgroundColor3, num.TextColor3 = c, c, c
+        num.Text = tostring(n)
+    end
+
+    local drag = {input = nil, from = nil, start = nil}
+    track(box.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            drag.input, drag.from, drag.start = i, i.Position, box.AbsolutePosition
+        end
+    end))
+    track(UIS.InputChanged:Connect(function(i)
+        local d = drag.input
+        if not d then return end
+        local isMouse = d.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseMovement
+        if not (isMouse or i == d) then return end
+        local delta = i.Position - drag.from
+        local cam = workspace.CurrentCamera
+        local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
+        box.Position = UDim2.fromOffset(math.clamp(drag.start.X + delta.X, 0, math.max(0, vp.X - 58)), math.clamp(drag.start.Y + delta.Y, 0, math.max(0, vp.Y - 26)))
+    end))
+    track(UIS.InputEnded:Connect(function(i)
+        local d = drag.input
+        if d and (i == d or (d.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseButton1)) then
+            drag.input = nil
+        end
+    end))
+
+    -- ---------- riwayat arah kamera kita (tiap 0.1 dtk, simpan 2.5 dtk) ----------
+    task.spawn(function()
+        while running do
+            local now = os.clock()
+            local cam = workspace.CurrentCamera
+            if cam then SP.hist[#SP.hist + 1] = {t = now, v = cam.CFrame.LookVector} end
+            local mine = lp.Character and lp.Character:GetAttribute("CamLook")
+            if typeof(mine) == "Vector3" and mine.Magnitude > 0.5 then SP.hist[#SP.hist + 1] = {t = now, v = mine.Unit} end
+            while #SP.hist > 0 and now - SP.hist[1].t > 2.5 do table.remove(SP.hist, 1) end
+            task.wait(0.1)
+        end
+    end)
+
+    -- ---------- deteksi ----------
+    local function evaluate()
+        local okMe, meSpec = pcall(isSpectator, lp)
+        if okMe and meSpec then return 0, {} end
+        local n, names, alive = 0, {}, {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= lp then
+                local okS, spec = pcall(isSpectator, p)
+                local cl = okS and spec and p.Character and p.Character:GetAttribute("CamLook")
+                if typeof(cl) == "Vector3" and cl.Magnitude > 0.5 then
+                    alive[p] = true
+                    local u = cl.Unit
+                    local best = -1
+                    for _, h in ipairs(SP.hist) do
+                        local d = u:Dot(h.v)
+                        if d > best then best = d end
+                    end
+                    local st = SP.st[p]
+                    if not st then st = {} SP.st[p] = st end
+                    st[#st + 1] = best >= 0.985 and 1 or 0
+                    if #st > 8 then table.remove(st, 1) end
+                    local sum = 0
+                    for _, x in ipairs(st) do sum = sum + x end
+                    if #st >= 4 and sum >= #st * 0.6 then
+                        n = n + 1
+                        names[#names + 1] = p.DisplayName
+                    end
+                end
+            end
+        end
+        for p in pairs(SP.st) do
+            if not alive[p] then SP.st[p] = nil end
+        end
+        return n, names
+    end
+    task.spawn(function()
+        while running do
+            task.wait(0.25)
+            if SP.on then
+                local ok, n, names = pcall(evaluate)
+                if ok then
+                    SP.count = n
+                    paint(n)
+                    if n > SP.prev then notify("Spectator", table.concat(names, ", ") .. " nonton lu") end
+                    SP.prev = n
+                end
+            end
+        end
+    end)
+
+    -- ---------- UI ----------
+    local cSP = tabM:Group("Spectator", 1)
+    cSP:Toggle("SPC_On", "Hitung spectator", true, function(v)
+        SP.on = v
+        box.Visible = v
+        if not v then SP.count, SP.prev, SP.st = 0, 0, {} end
+    end)
+    cSP:Label("Ikon mata bisa digeser. Angka merah = spectator yang nonton lu.")
+
+    S.spRestore = function()
+        SP.on = false
+        pcall(function() gui:Destroy() end)
+    end
+end, function(e) warn("[CUQY] Spectator counter gagal dipasang: " .. tostring(e)) end)
+
+local cleanup
+local cUI = tSet:Group("Tampilan", 1)
+cUI:Dropdown("UI_Size", "Ukuran", {"Kecil", "Sedang", "Besar", "Jumbo"}, "Sedang", function(v) curSize = v applyLayout() end)
+cUI:Dropdown("UI_Ratio", "Rasio", {"4:3", "16:10", "16:9", "21:9"}, "16:9", function(v) curRatio = v applyLayout() end)
+cUI:Dropdown("UI_Theme", "Tema", {"Gelap", "Terang"}, "Gelap", function(v) applyTheme(v == "Terang" and "light" or "dark") end)
+cUI:Toggle("UI_AccentOn", "Warna aksen custom", false,
+    function(v)
+        S.ui.accentOn = v
+        if selectTab and S.selTab then selectTab(S.selTab) end
+    end,
+    {id = "UI_Accent", default = ACCENT_DEFAULT, cb = function(c)
+        S.ui.accent = c
+        if selectTab and S.selTab then selectTab(S.selTab) end
+    end})
+local cMenu = tSet:Group("Menu", 2)
+cMenu:Toggle("UI_AutoSleep", "Hemat: fitur tidur otomatis", true, function(v) CTX.on = v end)
+cMenu:Button("Reset config", function()
+    local p = findFile(CFG_FILE)
+    if p and delfile then pcall(delfile, p) end
+    notify("Config", "Dihapus, berlaku pas execute ulang")
+end)
+cMenu:Button("Unload CUQY REMAKE", function() cleanup() end)
+cMenu:Label("RightShift = buka/tutup menu. Di HP: tap logo. Setelan kesimpen otomatis.")
+do
+    -- Profil setelan: 3 slot, nyimpen semua setelan (Reg) ke CUQY_profiles.json. Ukuran/rasio/tema menu ga ikut biar ganti profil ga ngubah tampilan.
+    local PF_FILE = "CUQY_profiles.json"
+    local SKIP = {UI_AccentOn = true, UI_Accent = true, UI_Ratio = true, UI_Size = true, UI_Theme = true, PF_Slot = true, LITE_On = true, AR_Tpl = true}
+    local profiles, slot = {}, "Profil 1"
+    local pp = findFile(PF_FILE)
+    if pp and readfile then
+        local okP, d = pcall(function() return HttpService:JSONDecode(readfile(pp)) end)
+        if okP and type(d) == "table" then profiles = d end
+    end
+    local function persist()
+        if writefile then pcall(writefile, BASE .. PF_FILE, HttpService:JSONEncode(profiles)) end
+    end
+    local function count(t) local n = 0 for _ in pairs(t) do n = n + 1 end return n end
+    local cPf = tSet:Group("Profil setelan", 2)
+    local lbl
+    local function status()
+        local pr = profiles[slot]
+        lbl.Text = pr and (slot .. ": terisi (" .. count(pr) .. " setelan)") or (slot .. ": kosong")
+    end
+    cPf:Dropdown("PF_Slot", "Slot", {"Profil 1", "Profil 2", "Profil 3"}, "Profil 1", function(v) slot = v if lbl then status() end end)
+    Reg["PF_Slot"] = nil
+    cPf:Button("Simpan setelan ke slot", function()
+        local data = {}
+        for id, r in pairs(Reg) do
+            if not SKIP[id] then
+                local okG, v = pcall(r.get)
+                if okG and v ~= nil then data[id] = v end
+            end
+        end
+        profiles[slot] = data
+        persist()
+        status()
+        notify("Profil", slot .. " disimpan")
+    end)
+    cPf:Button("Muat slot", function()
+        local data = profiles[slot]
+        if not data then notify("Profil", slot .. " masih kosong") return end
+        for id, v in pairs(data) do
+            local r = Reg[id]
+            if r and not SKIP[id] then pcall(r.set, v) end
+        end
+        notify("Profil", slot .. " dimuat")
+    end)
+    cPf:Button("Kosongin slot", function()
+        profiles[slot] = nil
+        persist()
+        status()
+        notify("Profil", slot .. " dikosongin")
+    end)
+    lbl = cPf:Label("")
+    status()
+end
+selectTab(tHome)
+task.spawn(function()
+    local d = workspace:GetDescendants()
+    for idx, i in ipairs(d) do
+        if not running then return end
+        pcall(classify, i)
+        if idx % 400 == 0 then task.wait() end
+    end
+end)
+do
+    local q, qh, qt = {}, 1, 0
+    track(workspace.DescendantAdded:Connect(function(i)
+        qt = qt + 1
+        q[qt] = i
+        if FX[i.ClassName] and S.al.particles then task.defer(pcall, fxKill, i) end
+    end))
+    track(RS.Heartbeat:Connect(function()
+        if qh > qt then return end
+        local t0 = os.clock()
+        while qh <= qt and os.clock() - t0 < 0.002 do -- jatah 2 ms per frame
+            local i = q[qh]
+            q[qh] = nil
+            qh = qh + 1
+            if i.Parent then pcall(classify, i) end
+        end
+        if qh > qt then q, qh, qt = {}, 1, 0 end
+    end))
+end
+track(Players.PlayerRemoving:Connect(destroyPlayerVis))
+do
+    -- vignette overlay: hidden by default, no menu entry (matches any GuiObject/ScreenGui named *vignet*)
+    local vigSaved = {}
+    local function killVig(i)
+        local isScreen = i:IsA("ScreenGui")
+        if vigSaved[i] or not (isScreen or i:IsA("GuiObject")) then return end
+        if not i.Name:lower():find("vignet", 1, true) then return end
+        local prop = isScreen and "Enabled" or "Visible"
+        vigSaved[i] = {prop = prop, v = i[prop]}
+        i[prop] = false
+        track(i:GetPropertyChangedSignal(prop):Connect(function()
+            if running and i[prop] then i[prop] = false end
+        end))
+    end
+    for _, i in ipairs(pg:GetDescendants()) do pcall(killVig, i) end
+    track(pg.DescendantAdded:Connect(function(i) task.defer(pcall, killVig, i) end))
+    S.vigRestore = function()
+        for i, st in pairs(vigSaved) do pcall(function() i[st.prop] = st.v end) end
+    end
+end
+local fpsAcc, fpsN = 0, 0
+task.spawn(function()
+    local warned = false
+    while running do
+        local t0 = RS.prof.on and os.clock()
+        local ok, err = pcall(update)
+        if t0 then RS.prof.add("ESP update", t0) end
+        if not ok and not warned then warned = true warn("[CUQY] esp error: " .. tostring(err)) end
+        task.wait((S.espMs or 250) / 1000)
+    end
+end)
+task.spawn(function() while running do pcall(scBind) task.wait(1) end end)
+task.spawn(function()
+    while running do
+        if S.al.post then pcall(postSweep) end
+        if S.al.particles then
+            for i in pairs(fxOff) do if i.Parent and i.Enabled then pcall(function() i.Enabled = false end) end end
+        end
+        curFps = math.floor(fpsN / math.max(fpsAcc, 0.001) + 0.5)
+        fpsAcc, fpsN = 0, 0
+        if isOpen then pcall(refreshDash) end
+        if isOpen and S.predUpdate then pcall(S.predUpdate) end
+        if RS.prof.on and RS.prof.report then pcall(RS.prof.report) end
+        task.wait(1)
+    end
+end)
+local arLast, arBase, arRatio
+track(RS.RenderStepped:Connect(function(dt)
+    pcall(updateCone)
+    fpsAcc, fpsN = fpsAcc + dt, fpsN + 1
+    local c = workspace.CurrentCamera
+    if c and S.fov.on then
+        if not S.fov.orig then S.fov.orig = c.FieldOfView end
+        if c.FieldOfView ~= S.fov.val then c.FieldOfView = S.fov.val end
+    end
+    if c and S.ar.on then
+        local cf = c.CFrame
+        if cf ~= arLast then arBase = cf end
+        if arBase and (cf ~= arLast or arRatio ~= S.ar.ratio) then
+            arRatio = S.ar.ratio
+            arLast = arBase * CFrame.new(0, 0, 0, 1, 0, 0, 0, S.ar.ratio, 0, 0, 0, 1)
+            c.CFrame = arLast
+        end
+    end
+    if S.fb.on then fbApply() end
+    if (S.al.shadows or S.fb.on) and Lighting.GlobalShadows then Lighting.GlobalShadows = false end
+end))
+track(UIS.InputBegan:Connect(function(i, gp)
+    if gp then return end
+    if i.KeyCode == Enum.KeyCode.RightShift then
+        setOpen(not isOpen)
+    elseif i.KeyCode == Enum.KeyCode.F6 then
+        local r = Reg["SC_Enabled"]
+        if r then r.set(not S.sc.enabled) end
+        notify("Skill check", S.sc.enabled and "ON" or "OFF")
+    end
+end))
+function cleanup()
+    if not running then return end
+    running = false
+    for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+    scUnbind()
+    pcall(function() if S.saRestore then S.saRestore() end end)
+    pcall(function() if S.svRestore then S.svRestore() end end)
+    pcall(function() if S.fvRestore then S.fvRestore() end end)
+    pcall(function() if S.keRestore then S.keRestore() end end)
+    pcall(function() if S.igStop then S.igStop() end end)
+    pcall(function() if S.parryFlush then S.parryFlush() end end)
+    pcall(function() if S.xRestore then S.xRestore() end end)
+    pcall(function() if S.spRestore then S.spRestore() end end)
+    for plr in pairs(pvis) do destroyPlayerVis(plr) end
+    for inst in pairs(ovis) do destroyObj(inst) end
+    pcall(function() espFolder:Destroy() end)
+    pcall(function() coneFolder:Destroy() end)
+    pcall(function() if S.ratFolder then S.ratFolder:Destroy() end end)
+    pcall(function() if S.parryCircle then S.parryCircle:Destroy() end end)
+    S.fb.on, S.al.shadows = false, false
+    pcall(fbRestore) pcall(shadowsRestore) pcall(particlesRestore) pcall(postRestore)
+    pcall(setQuality, false)
+    pcall(AL2.restoreAll)
+    if S.fov.orig then
+        local o = S.fov.orig
+        S.fov.orig = nil
+        pcall(function() workspace.CurrentCamera.FieldOfView = o end)
+    end
+    pcall(S.vigRestore)
+    pcall(function() gui:Destroy() end)
+    getgenv().CUQYHub = nil
+end
+getgenv().CUQYHub = {Unload = cleanup, Refresh = refreshDash}
+end
+loadConfig()
+loading = false
+pcall(refreshDash)
+setOpen(true)
+notify("CUQY PUQY", "Loaded REMAKE")
+warn("[CUQY] REMAKE")
