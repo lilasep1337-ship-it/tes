@@ -8026,6 +8026,15 @@ local VisualCamera = CreateSection(VisualTab, "FIELD OF VIEW", false)
 
 
 -- Custom FOV and Lock FOV are independent toggles; Lock FOV takes priority.
+-- Camera writes are blocked while the game is handling zoom/aim or a Scriptable camera.
+local function cuqyCameraWriteBlocked(cam)
+    if not cam or cam.CameraType == Enum.CameraType.Scriptable then return true end
+    if UserInputService:GetFocusedTextBox() then return true end
+    local ok, held = pcall(function()
+        return UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+    end)
+    return ok and held == true
+end
 local cameraFovState = {
     CustomEnabled = false,
     CustomValue = 70,
@@ -8056,6 +8065,7 @@ pcall(function() RunService:UnbindFromRenderStep("cuqy_CameraControls") end)
 RunService:BindToRenderStep("cuqy_CameraControls", Enum.RenderPriority.Last.Value + 2, function()
     local cam = workspace.CurrentCamera
     if not cam then return end
+    if cuqyCameraWriteBlocked(cam) then return end
 
     local targetFov
     if cameraFovState.LockEnabled then
@@ -8104,12 +8114,10 @@ xpcall(function()
         if not ST.On then return end
         local cam = workspace.CurrentCamera
         if not cam then return end
-        -- Ambil rotasi kamera yang sudah dinormalisasi setiap frame.
-        -- Jangan mengalikan hasil stretch frame sebelumnya karena itu menyebabkan twist/drift saat aim.
-        local base = cam.CFrame
-        local rotation = base.Rotation
-        cam.CFrame = CFrame.new(base.Position) * rotation
-            * CFrame.new(0, 0, 0, 1, 0, 0, 0, ST.Amount, 0, 0, 0, 1)
+        -- Camera Stretch sebelumnya menulis CFrame setiap frame dan menumpuk transformasi.
+        -- Itu menyebabkan twist/drift saat aim. Biarkan kontrol kamera game tetap memegang CFrame.
+        -- POV/FOV tetap aman; tidak ada transformasi CFrame paksa di sini.
+        if cuqyCameraWriteBlocked(cam) then return end
     end)
     local StretchSection = CreateSection(VisualTab, "CAMERA STRETCH", false)
     CreateToggle(StretchSection, "Camera Stretch", false, function(v) ST.On = v end)
@@ -8125,7 +8133,7 @@ xpcall(function()
     local function step(dt)
         if not CS.On then CS.Focus = nil; return end
         local cam = workspace.CurrentCamera
-        if not cam then return end
+        if not cam or cuqyCameraWriteBlocked(cam) then return end
         local char = LocalPlayer.Character
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         local root = char and char:FindFirstChild("HumanoidRootPart")
@@ -10538,7 +10546,12 @@ UserInputService.InputBegan:Connect(function(input, processed)
     if UserInputService:GetFocusedTextBox() then return end
     if input.KeyCode == Enum.KeyCode.LeftAlt or input.KeyCode == Enum.KeyCode.RightAlt then
         setCursorLocked(not cursorLocked)
+    elseif input.KeyCode == Enum.KeyCode.Escape and cursorLocked then
+        setCursorLocked(false)
     end
+end)
+UserInputService.WindowFocusReleased:Connect(function()
+    if cursorLocked then setCursorLocked(false) end
 end)
 
 ------------------------------------------------------------------
@@ -14376,7 +14389,7 @@ end -- Silent Flashlight backend
 
 -- CUQYPUQY Fast Bandage backend.
 do
-    local BANDAGE_URL = "nil"
+    local BANDAGE_URL = "https://raw.githubusercontent.com/pandu-hub1/Autofarm/refs/heads/main/Boostbandage.lua"
     local bandageAPI = nil
     local bandageLoaded = false
     local bandageMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
@@ -15527,7 +15540,7 @@ do
             return nil, "loadstring tidak tersedia pada executor ini"
         end
         local ok, result = pcall(function()
-            local source = game:HttpGet("https://raw.githubusercontent.com/lilasep1337-ship-it/tes/refs/heads/main/dashlock.lua")
+            local source = game:HttpGet("https://pastefy.app/Pu94U00g/raw")
             local compile = loadstring(source)
             assert(type(compile) == "function", "gagal compile Dash Lock")
             return compile()
