@@ -1324,6 +1324,18 @@ function ConfigManager.Save(name)
     return true, "Config tersimpan: " .. name
 end
 
+local function migrateLegacyFullbrightValue(controls)
+    if type(controls) ~= "table" then return end
+    local oldKey = "Main / Fullbright Brightness"
+    local newKey = "Main / Fullbright Brightness (%)"
+    if controls[oldKey] == nil or controls[newKey] ~= nil then return end
+    local oldValue = tonumber(controls[oldKey])
+    if oldValue == nil then return end
+    -- Previous slider used 0-10; migrate its saved position proportionally to 0-100.
+    local migrated = oldValue >= 0 and oldValue <= 10 and oldValue * 10 or oldValue
+    controls[newKey] = math.clamp(migrated, 0, 100)
+end
+
 function ConfigManager.Load(name, quiet)
     name = tostring(name or "")
     if name == "" or name == "No saved configs" then return false, "Pilih config terlebih dahulu" end
@@ -1338,6 +1350,7 @@ function ConfigManager.Load(name, quiet)
     if not okDecode or type(snapshot) ~= "table" or type(snapshot._controls) ~= "table" then
         return false, "Format config tidak valid"
     end
+    migrateLegacyFullbrightValue(snapshot._controls)
 
     local keys = {}
     for key in pairs(snapshot._controls) do
@@ -1429,6 +1442,7 @@ end
 
 local function applyLastSnapshot(snapshot)
     if type(snapshot) ~= "table" or type(snapshot._controls) ~= "table" then return 0 end
+    migrateLegacyFullbrightValue(snapshot._controls)
     ConfigCore.UIState = type(snapshot._ui) == "table" and snapshot._ui or (ConfigCore.UIState or {})
     local applied = 0
     for key, value in pairs(snapshot._controls) do
@@ -7598,7 +7612,7 @@ end
 
 -- ============================================================
 -- cuqy MAIN TAB (ported from cuqyrorrrrr_3_.lua, rendered with cuqy UI)
--- Movement (Moonwalk + Auto Run), Camera Settings (FOV / Stretch / Stiffness),
+-- Movement (Moonwalk + Auto Run), POV Changer and Camera Stiffness,
 -- Crosshair, Streamer Mode, Lighting, Weather & Sky, Tree & Grass, Fake Avatar.
 -- Not ported on purpose: Contrast, Fake Aksesoris, Emote Wheel, Skip Cutscene, Moonwalk V2.
 -- ============================================================
@@ -7616,8 +7630,8 @@ xpcall(function()
     local PLACE = {
         ["MOONWALK"] = { "Movement", 1 }, ["MOVEMENT"] = { "Movement", 2 },
         ["JERK OFF"] = { "Jerk Off", 1 },
-        ["FIELD OF VIEW"] = { "Camera Settings", 1 }, ["CAMERA STRETCH"] = { "Camera Settings", 2 },
-        ["CAMERA STIFFNESS"] = { "Camera Settings", 3 },
+        ["POV CHANGER"] = { "POV Changer", 1 },
+        ["CAMERA STIFFNESS"] = { "Camera Settings", 1 },
         ["CROSSHAIR"] = { "Crosshair", 1 }, ["STREAMER MODE"] = { "Streamer Mode", 1 },
         ["LIGHTING"] = { "Lighting", 1 },
         ["WEATHER & SKY"] = { "Weather & Sky", 1 }, ["DBD SKY"] = { "Weather & Sky", 2 },
@@ -7625,7 +7639,7 @@ xpcall(function()
         ["FAKE AVATAR"] = { "Fake Avatar", 1 }, ["FAKE AVATAR PROFILE"] = { "Fake Avatar", 2 },
     }
     local LAYOUT = {
-        { "Movement", "Camera Settings", "Crosshair", "Streamer Mode" },
+        { "Movement", "POV Changer", "Camera Settings", "Crosshair", "Streamer Mode" },
         { "Lighting", "Weather & Sky", "Tree & Grass", "Fake Avatar", "Jerk Off" },
     }
 
@@ -8086,50 +8100,77 @@ end
     end, onBlockError("jerk off"))
 
     xpcall(function()
-        -- All camera controls live in the same section so the cards cannot overlap.
-        local VisualCamera = CreateSection(VisualTab, "FIELD OF VIEW", false)
-        local ST = { On = false, Amount = 0.67 }
+        -- Match the reference POV behavior: the slider controls camera FOV,
+        -- and the chosen target is re-applied each frame while enabled.
         local CS = { On = false, Level = 3, Focus = nil }
-        local cameraFovState = {
-            CustomEnabled = false,
-            CustomValue = 70,
-            OriginalByCamera = setmetatable({}, { __mode = "k" }),
-            LastCamera = nil,
-            LastAppliedFov = nil,
-            ExternalZoomUntil = 0,
-        }
+        local povSliderKey = "Main / POV FOV"
         local povState = {
             Enabled = false,
-            Distance = math.clamp(tonumber(LocalPlayer.CameraMaxZoomDistance) or 14, 5, 128),
-            OriginalMaxZoom = nil,
+            TargetFOV = 100,
+            DefaultByCamera = setmetatable({}, { __mode = "k" }),
+            LastCamera = nil,
+            LastAppliedFOV = nil,
+            AimZoomActive = false,
         }
 
-        local function restorePOV()
-            if povState.OriginalMaxZoom == nil then return end
-            pcall(function() LocalPlayer.CameraMaxZoomDistance = povState.OriginalMaxZoom end)
-            povState.OriginalMaxZoom = nil
+        local function setPOVFOV(value)
+            povState.TargetFOV = math.clamp(tonumber(value) or 100, 40, 120)
+        end
+        local function applyPOV()
+            local cam = workspace.CurrentCamera
+            if not cam then return end
+            if povState.LastCamera ~= cam then
+                povState.LastCamera = cam
+                povState.LastAppliedFOV = nil
+                povState.AimZoomActive = false
+                povState.DefaultByCamera[cam] = cam.FieldOfView
+            end
+
+            local currentFOV = cam.FieldOfView
+            local configuredFOV = tonumber(ConfigValues[povSliderKey])
+            if configuredFOV then
+                povState.TargetFOV = math.clamp(configuredFOV, 40, 120)
+            end
+            local defaultFOV = povState.DefaultByCamera[cam] or currentFOV
+
+            if not povState.Enabled then
+                -- Restore the previous normal FOV only if it is still our applied value.
+                if povState.LastAppliedFOV and math.abs(currentFOV - povState.LastAppliedFOV) <= 1.5 then
+                    pcall(function() cam.FieldOfView = defaultFOV end)
+                    currentFOV = defaultFOV
+                end
+                povState.DefaultByCamera[cam] = currentFOV
+                povState.LastAppliedFOV = nil
+                povState.AimZoomActive = false
+                return
+            end
+
+            local targetFOV = povState.TargetFOV
+            local normalFOV = math.min(defaultFOV, targetFOV)
+            local gameOwnsFOV = false
+            if povState.AimZoomActive then
+                if currentFOV >= normalFOV - 1 then
+                    povState.AimZoomActive = false
+                else
+                    gameOwnsFOV = true
+                end
+            end
+            if not gameOwnsFOV then
+                if currentFOV < normalFOV - 2 then
+                    povState.AimZoomActive = true
+                elseif math.abs(currentFOV - targetFOV) > 0.05 then
+                    pcall(function() cam.FieldOfView = targetFOV end)
+                end
+            end
+            if not povState.AimZoomActive then povState.LastAppliedFOV = targetFOV end
         end
         local function setPOV(enabled)
             povState.Enabled = enabled == true
-            if not povState.Enabled then
-                restorePOV()
-                return
-            end
-            if povState.OriginalMaxZoom == nil then
-                povState.OriginalMaxZoom = LocalPlayer.CameraMaxZoomDistance
-            end
-            -- Change only the allowed zoom range; never force the camera position or mode.
-            pcall(function()
-                LocalPlayer.CameraMaxZoomDistance = math.max(LocalPlayer.CameraMinZoomDistance, povState.Distance)
-            end)
-        end
-        local function setPOVDistance(value)
-            povState.Distance = math.clamp(tonumber(value) or 14, 5, 128)
             if povState.Enabled then
-                pcall(function()
-                    LocalPlayer.CameraMaxZoomDistance = math.max(LocalPlayer.CameraMinZoomDistance, povState.Distance)
-                end)
+                local configuredFOV = tonumber(ConfigValues[povSliderKey])
+                if configuredFOV then setPOVFOV(configuredFOV) end
             end
+            applyPOV()
         end
 
         local cameraRightMouseHeld = false
@@ -8160,65 +8201,22 @@ end
             return ok and held == true
         end
 
-        CreateToggle(VisualCamera, "Custom FOV", false, function(enabled)
-            cameraFovState.CustomEnabled = enabled == true
-        end)
-        CreateSlider(VisualCamera, "FOV", 40, 120, 70, " deg", function(value)
-            cameraFovState.CustomValue = math.clamp(tonumber(value) or 70, 40, 120)
-        end)
-        CreateToggle(VisualCamera, "POV Changer", false, setPOV)
-        CreateSlider(VisualCamera, "POV Distance", 5, 128,
-            math.clamp(tonumber(LocalPlayer.CameraMaxZoomDistance) or 14, 5, 128), " studs", setPOVDistance)
-        CreateToggle(VisualCamera, "Camera Stretch", false, function(value) ST.On = value == true end)
-        CreateSlider(VisualCamera, "Stretch", 40, 100, 67, " %", function(value)
-            ST.Amount = math.clamp((tonumber(value) or 67) / 100, 0.4, 1)
-        end)
-        CreateToggle(VisualCamera, "Camera Stiffness", false, function(value)
+        local POVSection = CreateSection(VisualTab, "POV CHANGER", false)
+        CreateToggle(POVSection, "POV Changer", false, setPOV)
+        CreateSlider(POVSection, "POV FOV", 40, 120, 100, "°", setPOVFOV)
+
+        local StiffnessSection = CreateSection(VisualTab, "CAMERA STIFFNESS", false)
+        CreateToggle(StiffnessSection, "Camera Stiffness", false, function(value)
             CS.On = value == true
             CS.Focus = nil
         end)
-        CreateSlider(VisualCamera, "Stiffness", 1, 10, 3, "", function(value)
+        CreateSlider(StiffnessSection, "Stiffness", 1, 10, 3, "", function(value)
             CS.Level = math.clamp(tonumber(value) or 3, 1, 10)
         end)
 
-        -- POV uses Roblox's normal zoom controls; do not force camera CFrame.
         pcall(function() RunService:UnbindFromRenderStep("cuqy_CameraControls") end)
         RunService:BindToRenderStep("cuqy_CameraControls", Enum.RenderPriority.Last.Value + 2, function()
-            local cam = workspace.CurrentCamera
-            if not cam then return end
-            if cameraFovState.LastCamera ~= cam then
-                cameraFovState.LastCamera = cam
-                cameraFovState.LastAppliedFov = nil
-                cameraFovState.ExternalZoomUntil = 0
-            elseif cameraFovState.LastAppliedFov
-                and math.abs(cam.FieldOfView - cameraFovState.LastAppliedFov) > 1.5 then
-                cameraFovState.ExternalZoomUntil = os.clock() + 0.35
-            end
-
-            local active = cameraFovState.CustomEnabled or ST.On
-            if not active then
-                if not cuqyCameraWriteBlocked(cam) then
-                    for savedCamera, originalFov in pairs(cameraFovState.OriginalByCamera) do
-                        pcall(function() savedCamera.FieldOfView = originalFov end)
-                        cameraFovState.OriginalByCamera[savedCamera] = nil
-                    end
-                    cameraFovState.LastAppliedFov = nil
-                end
-                return
-            end
-            if cuqyCameraWriteBlocked(cam) or os.clock() < cameraFovState.ExternalZoomUntil then return end
-            if cameraFovState.OriginalByCamera[cam] == nil then
-                cameraFovState.OriginalByCamera[cam] = cam.FieldOfView
-            end
-            local baseFov = cameraFovState.CustomEnabled and cameraFovState.CustomValue or cameraFovState.OriginalByCamera[cam]
-            local targetFov = baseFov
-            if ST.On then
-                local ratio = math.clamp(ST.Amount, 0.4, 1)
-                targetFov = math.deg(2 * math.atan(math.tan(math.rad(targetFov) / 2) / ratio))
-            end
-            targetFov = math.clamp(targetFov, 40, 120)
-            if math.abs(cam.FieldOfView - targetFov) > 0.05 then cam.FieldOfView = targetFov end
-            cameraFovState.LastAppliedFov = targetFov
+            applyPOV()
         end)
 
         -- Stiffness remains active, but yields to the game's skillcheck camera and resets its lag state.
@@ -8243,7 +8241,7 @@ end
             local offset = current.Position - focus
             cam.CFrame = CFrame.new(smooth + offset) * (current - current.Position)
         end
-        RunService:BindToRenderStep("cuqy_CameraStiffness", Enum.RenderPriority.Last.Value, stepStiffness)
+        RunService:BindToRenderStep("cuqy_CameraStiffness", Enum.RenderPriority.Last.Value + 3, stepStiffness)
     end, onBlockError("camera settings"))
 
     xpcall(function()
@@ -8486,10 +8484,11 @@ for _, oldEffectName in ipairs({
     if oldEffect then pcall(function() oldEffect:Destroy() end) end
 end
 local CUQYPUQY_Visual = { Fullbright = false, NoFog = false,
-    WhiteAmbient = false, AmbientColor = Color3.fromRGB(255, 255, 255), Brightness = 2, Exposure = 0 }
-CreateSlider(VisualLighting, "Fullbright Brightness", 0, 10, 2, "", function(value)
-    CUQYPUQY_Visual.Brightness = math.clamp(tonumber(value) or 2, 0, 10)
-end, 1)
+    WhiteAmbient = false, AmbientColor = Color3.fromRGB(255, 255, 255), Brightness = 50, Exposure = 0 }
+-- The separate key avoids interpreting old 0-10 values as percentages; the loader migrates them.
+CreateSlider(VisualLighting, "Fullbright Brightness (%)", 0, 100, 50, "%", function(value)
+    CUQYPUQY_Visual.Brightness = math.clamp(tonumber(value) or 50, 0, 100)
+end)
 local originalLighting = {}
 local function captureOriginalLighting()
     originalLighting = {
@@ -8725,12 +8724,15 @@ setConn("CUQYPUQY_VisualLoop", RunService.Heartbeat:Connect(function()
     if not active then return end
 
     if CUQYPUQY_Visual.Fullbright then
-        Lighting.Brightness = math.clamp(math.max(tonumber(CUQYPUQY_Visual.Brightness) or 2, 2), 2, 10)
+        local percent = math.clamp(tonumber(CUQYPUQY_Visual.Brightness) or 50, 0, 100)
+        local level = percent / 100
+        local ambient = math.floor(35 + level * 220 + 0.5)
+        Lighting.Brightness = 0.5 + level * 9.5
         Lighting.ClockTime = 14
         Lighting.GlobalShadows = false
-        Lighting.OutdoorAmbient = Color3.fromRGB(200, 200, 200)
-        Lighting.Ambient = Color3.fromRGB(200, 200, 200)
-        Lighting.ExposureCompensation = math.max(originalLighting.ExposureCompensation or 0, 0.5)
+        Lighting.OutdoorAmbient = Color3.fromRGB(ambient, ambient, ambient)
+        Lighting.Ambient = Color3.fromRGB(ambient, ambient, ambient)
+        Lighting.ExposureCompensation = -0.5 + level * 1.5
     end
     if CUQYPUQY_Visual.NoFog or CUQYPUQY_Visual.Fullbright then
         Lighting.FogStart = 0; Lighting.FogEnd = 100000
@@ -10623,15 +10625,25 @@ UserInputService.InputBegan:Connect(function(input, processed)
     end
 end)
 
--- PC cursor lock/unlock: tekan Alt untuk mengunci atau melepaskan cursor.
+-- PC cursor lock/unlock: cursor mengikuti status menu. Membuka menu selalu
+-- mengembalikan cursor; saat menu diminimize, ikon cursor disembunyikan.
 local cursorLocked = false
-local function setCursorLocked(value)
-    cursorLocked = value == true
+local function syncCursorToMenu()
+    local menuVisible = Main.Visible
     pcall(function()
-        UserInputService.MouseBehavior = cursorLocked and Enum.MouseBehavior.LockCenter or Enum.MouseBehavior.Default
-        UserInputService.MouseIconEnabled = not cursorLocked
+        UserInputService.MouseBehavior = (not menuVisible or cursorLocked) and Enum.MouseBehavior.LockCenter or Enum.MouseBehavior.Default
+        UserInputService.MouseIconEnabled = menuVisible and not cursorLocked
     end)
 end
+local function setCursorLocked(value)
+    cursorLocked = value == true
+    syncCursorToMenu()
+end
+Main:GetPropertyChangedSignal("Visible"):Connect(function()
+    if Main.Visible then cursorLocked = false end
+    syncCursorToMenu()
+end)
+syncCursorToMenu()
 UserInputService.InputBegan:Connect(function(input, processed)
     if processed or not UserInputService.KeyboardEnabled then return end
     if UserInputService:GetFocusedTextBox() then return end
@@ -10642,7 +10654,7 @@ UserInputService.InputBegan:Connect(function(input, processed)
     end
 end)
 UserInputService.WindowFocusReleased:Connect(function()
-    if cursorLocked then setCursorLocked(false) end
+    if cursorLocked then setCursorLocked(false) else syncCursorToMenu() end
 end)
 
 ------------------------------------------------------------------
