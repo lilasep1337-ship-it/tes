@@ -139,7 +139,7 @@ local CATS = {
     {key = "killer",    label = "Killer",    color = {0, 150, 255},   on = true,  player = true},
     {key = "generator", label = "Generator", color = {170, 80, 255},  on = true},
     {key = "pallet",    label = "Pallet",    color = {0, 230, 255},   on = false},
-    {key = "window",    label = "Window",    color = {255, 235, 0},   on = false},
+    {key = "window",    label = "Vault",     color = {60, 255, 255},   on = false},
     {key = "hook",      label = "Hook",      color = {255, 105, 180}, on = false},
     {key = "gate",      label = "Exit Gate", color = {255, 255, 255}, on = false},
     {key = "trap",      label = "Trap",      color = {255, 50, 50},   on = true},
@@ -150,7 +150,6 @@ local S = {
     cat = {}, names = true, dist = true, objOn = false, objDist = false, textSize = 13, outline = true, espMs = 250, textDist = 0, maxDist = 600, chaseDist = 40, hookNear = 10,
     hideSpec = true, palHideDown = true, genHideDone = true, genProgCol = true, genDoneCol = Color3.fromRGB(0, 255, 80), lobby = false,
     chaseCol = {Color3.fromRGB(0, 255, 80), Color3.fromRGB(255, 235, 0), Color3.fromRGB(255, 40, 40)},
-    cone = {on = true, range = 35, angle = 60, color = Color3.fromRGB(255, 60, 60), transp = 0.75, line = true, lineLen = 15, lineColor = Color3.fromRGB(255, 255, 255), body = false, bodyColor = Color3.fromRGB(60, 255, 90)},
     sc = {enabled = false, mode = "Normal"},
     fov = {on = false, val = 70},
     fb = {on = false, bright = 2},
@@ -160,7 +159,7 @@ local S = {
     keybindButtons = {}, keybindCapture = nil,
     _toggleRegistry = {}, killerDetector = {on = false},
 }
-local roleOf, isSpectator, found, classify, getKillers, survivorState, espFolder, pvis, ovis, selfBB, destroyPlayerVis, destroyObj, update, coneFolder, updateCone, scUnbind, fbSave, fbApply, fbRestore, shadowsSave, shadowsRestore
+local roleOf, isSpectator, found, classify, getKillers, survivorState, espFolder, pvis, ovis, selfBB, destroyPlayerVis, destroyObj, update, scUnbind, fbSave, fbApply, fbRestore, shadowsSave, shadowsRestore
 do
 for _, c in ipairs(CATS) do
     S.cat[c.key] = {on = c.on, color = Color3.fromRGB(c.color[1], c.color[2], c.color[3])}
@@ -321,17 +320,12 @@ task.spawn(function()
 end)
 local MATCH = {
     generator = function(i) return i:IsA("Model") and i.Name:lower() == "generator" end,
-    window    = function(i) return i:IsA("PVInstance") and i.Name:lower() == "window" end,
+    -- Vault tidak memakai nama Window; ditangani khusus lewat child bernama VaultTrigger.
+    window    = function(i) return false end,
     hook      = function(i) return i:IsA("Model") and i.Name:lower() == "hook" end,
     pallet    = function(i)
-        if not i:IsA("Model") then return false end
-        local n = i.Name:lower():gsub("[^%w]", "")
-        local exact = {
-            pallet = true, palletmodel = true, palletdown = true, palletdropped = true,
-            droppedpallet = true, brokenpallet = true, palletbroken = true,
-            intactpallet = true, palletintact = true, woodenpallet = true,
-        }
-        return exact[n] == true or n:match("^pallet%d+$") ~= nil or n:match("^droppedpallet%d+$") ~= nil
+        -- Match behavior from vd_mobile (1).lua: only the game's Pallet variants.
+        return (i:IsA("Model") and (i.Name == "Pallet" or i.Name == "Palletwrong"))
     end,
     gate      = function(i)
         if not i:IsA("Model") then return false end
@@ -359,7 +353,7 @@ local function inCharacter(i)
 end
 function classify(i)
     local n = i.Name:lower()
-    if not (n:find("generator") or n:find("window") or n:find("pallet") or n:find("hook") or n:find("beartrap") or n:find("gate") or n:find("exit") or n:find("escape")) then return end
+    if not (n:find("generator") or n:find("pallet") or n:find("hook") or n:find("beartrap") or n:find("gate") or n:find("exit") or n:find("escape")) then return end
     for cat, f in pairs(MATCH) do
         if f(i) and topmost(cat, i) and not inCharacter(i) then found[cat][i] = true return end
     end
@@ -477,6 +471,228 @@ espFolder = Instance.new("Folder")
 espFolder.Name = "CUQYESP"
 attach(espFolder)
 pvis, ovis, selfBB = {}, {}, {}
+-- Independent pallet ESP ported from vd.lua. It does not depend on the generic object budget.
+local vdPalletHighlights = setmetatable({}, {__mode = "k"})
+local vdPalletEnabled = false
+local function vdIsPallet(obj)
+    return obj and (obj:IsA("Model") or obj:IsA("BasePart"))
+        and (obj.Name == "Palletwrong" or obj.Name == "Pallet")
+end
+local function vdRemovePallet(obj)
+    local h = vdPalletHighlights[obj]
+    if h then pcall(function() h:Destroy() end) end
+    vdPalletHighlights[obj] = nil
+end
+local function vdApplyPallet(obj)
+    if not vdIsPallet(obj) or not obj.Parent then return end
+    local h = vdPalletHighlights[obj]
+    if not h or not h.Parent then
+        h = Instance.new("Highlight")
+        h.Name = "HANGMA_ObjectESP"
+        h.Adornee = obj
+        h.FillTransparency = 0.55
+        h.OutlineTransparency = 0
+        h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        h.Parent = obj
+        vdPalletHighlights[obj] = h
+    end
+    h.FillColor = Color3.fromRGB(74, 255, 181)
+    h.OutlineColor = Color3.fromRGB(74, 255, 181)
+    h.Enabled = vdPalletEnabled
+end
+local function vdScanPallets()
+    if not vdPalletEnabled then return end
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if vdIsPallet(obj) then vdApplyPallet(obj) end
+    end
+end
+local function vdSetPallet(enabled)
+    vdPalletEnabled = enabled == true
+    S.cat.pallet.on = vdPalletEnabled
+    if vdPalletEnabled then
+        vdScanPallets()
+    else
+        for obj in pairs(vdPalletHighlights) do vdRemovePallet(obj) end
+    end
+end
+S.setPalletESP = vdSetPallet
+track(workspace.DescendantAdded:Connect(function(obj)
+    if vdPalletEnabled and vdIsPallet(obj) then vdApplyPallet(obj) end
+end))
+track(workspace.DescendantRemoving:Connect(function(obj)
+    if vdPalletHighlights[obj] then vdRemovePallet(obj) end
+end))
+
+-- ESP Vault: hanya menandai obstacle yang benar-benar bisa diloncati.
+-- Implementasi mengikuti vd_mobile: Map/**/VaultTrigger -> model parent.
+local vaultHighlights = setmetatable({}, {__mode = "k"})
+local VAULT_COLOR = Color3.fromRGB(60, 255, 255)
+local function vdIsVaultTrigger(obj)
+    return obj and obj.Name == "VaultTrigger" and obj:IsA("BasePart")
+        and obj.Parent and obj.Parent:IsA("Model")
+end
+local function vdRemoveVault(model)
+    local data = vaultHighlights[model]
+    if data then
+        for _, o in ipairs({data.highlight, data.box, data.sel}) do
+            if o then pcall(function() o:Destroy() end) end
+        end
+        if data.bottomPart and data.bottomPart.Parent then
+            pcall(function()
+                local original = data.bottomPart:GetAttribute("CUQY_OrigVaultTransparency")
+                if original ~= nil then
+                    data.bottomPart.Transparency = original
+                    data.bottomPart:SetAttribute("CUQY_OrigVaultTransparency", nil)
+                end
+            end)
+        end
+    end
+    vaultHighlights[model] = nil
+    if found.window then found.window[model] = nil end
+end
+local function vdApplyVault(trigger)
+    if not S.cat.window.on or not vdIsVaultTrigger(trigger) then return end
+    local model = trigger.Parent
+    if vaultHighlights[model] then return end
+    local bottomPart = model:FindFirstChild("Bottom")
+    if not bottomPart or not bottomPart:IsA("BasePart") then
+        local bestSize = 0
+        for _, part in ipairs(model:GetChildren()) do
+            if part:IsA("BasePart") and part.Name ~= "VaultTrigger" and part.Name ~= "inviswall" and part.Size.Magnitude > bestSize then
+                bestSize, bottomPart = part.Size.Magnitude, part
+            end
+        end
+    end
+    if not bottomPart then return end
+    if bottomPart:GetAttribute("CUQY_OrigVaultTransparency") == nil then
+        bottomPart:SetAttribute("CUQY_OrigVaultTransparency", bottomPart.Transparency)
+    end
+    if bottomPart.Transparency > 0.5 then bottomPart.Transparency = 0.5 end
+
+    local box = Instance.new("BoxHandleAdornment")
+    box.Name = "CUQY_VaultBox"
+    box.Adornee = bottomPart
+    box.Size = bottomPart.Size
+    box.Color3 = VAULT_COLOR
+    box.Transparency = 0.3
+    box.AlwaysOnTop = true
+    box.ZIndex = 5
+    box.Parent = bottomPart
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "CUQY_VaultHighlight"
+    highlight.Adornee = model
+    highlight.FillColor = VAULT_COLOR
+    highlight.FillTransparency = 0.7
+    highlight.OutlineColor = VAULT_COLOR
+    highlight.OutlineTransparency = 0.1
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Parent = espFolder
+
+    local sel = Instance.new("SelectionBox")
+    sel.Name = "CUQY_VaultOutline"
+    sel.Adornee = bottomPart
+    sel.Color3 = VAULT_COLOR
+    sel.LineThickness = 0.04
+    sel.SurfaceTransparency = 1
+    sel.Transparency = 0
+    sel.Visible = true
+    sel.Parent = bottomPart
+
+    vaultHighlights[model] = {highlight = highlight, box = box, sel = sel, bottomPart = bottomPart}
+    found.window[model] = true
+end
+local function vdScanVaults()
+    if not S.cat.window.on then return end
+    local root = workspace:FindFirstChild("Map") or workspace
+    for _, obj in ipairs(root:GetDescendants()) do
+        if vdIsVaultTrigger(obj) then vdApplyVault(obj) end
+    end
+end
+local function vdSetVault(enabled)
+    S.cat.window.on = enabled == true
+    if S.cat.window.on then
+        vdScanVaults()
+    else
+        for model in pairs(vaultHighlights) do vdRemoveVault(model) end
+    end
+end
+local vaultScanAt = 0
+track(RS.Heartbeat:Connect(function()
+    if S.cat.window.on and os.clock() - vaultScanAt >= 3 then
+        vaultScanAt = os.clock()
+        pcall(vdScanVaults)
+    end
+end))
+S.setVaultESP = vdSetVault
+S.vaultClear = function()
+    S.cat.window.on = false
+    for model in pairs(vaultHighlights) do vdRemoveVault(model) end
+end
+track(workspace.DescendantAdded:Connect(function(obj)
+    if S.cat.window.on and vdIsVaultTrigger(obj) then task.defer(vdApplyVault, obj) end
+end))
+track(workspace.DescendantRemoving:Connect(function(obj)
+    local model = obj:IsA("Model") and obj or obj.Parent
+    if model and vaultHighlights[model] then vdRemoveVault(model) end
+end))
+
+-- SCP Zombie ESP: mengikuti deteksi vd.lua (nama SCP/SCP angka atau atribut Cured == 3).
+local SCP_COLOR = Color3.fromRGB(150, 0, 255)
+local scpHighlights = setmetatable({}, {__mode = "k"})
+local function vdIsSCP(obj)
+    if not obj or not (obj:IsA("Model") or obj:IsA("BasePart")) then return false end
+    local n = obj.Name:lower()
+    return n:match("^scp%d*$") ~= nil or obj:GetAttribute("Cured") == 3
+end
+local function vdRemoveSCP(obj)
+    local h = scpHighlights[obj]
+    if h then pcall(function() h:Destroy() end) end
+    scpHighlights[obj] = nil
+end
+local function vdApplySCP(obj)
+    if not vdIsSCP(obj) or not obj.Parent then return end
+    local h = scpHighlights[obj]
+    if not h or not h.Parent then
+        h = Instance.new("Highlight")
+        h.Name = "CUQY_SCPZombieESP"
+        h.Adornee = obj
+        h.FillTransparency = 0.45
+        h.OutlineTransparency = 0
+        h.FillColor = SCP_COLOR
+        h.OutlineColor = SCP_COLOR
+        h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        h.Parent = espFolder
+        scpHighlights[obj] = h
+    end
+    h.Enabled = S.scpOn == true
+end
+local function vdScanSCP()
+    if not S.scpOn then return end
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if vdIsSCP(obj) then vdApplySCP(obj) end
+    end
+end
+local function vdSetSCP(enabled)
+    S.scpOn = enabled == true
+    if S.scpOn then
+        vdScanSCP()
+    else
+        for obj in pairs(scpHighlights) do vdRemoveSCP(obj) end
+    end
+end
+S.setSCPESP = vdSetSCP
+S.scpClear = function()
+    S.scpOn = false
+    for obj in pairs(scpHighlights) do vdRemoveSCP(obj) end
+end
+track(workspace.DescendantAdded:Connect(function(obj)
+    if S.scpOn and vdIsSCP(obj) then task.defer(vdApplySCP, obj) end
+end))
+track(workspace.DescendantRemoving:Connect(function(obj)
+    if scpHighlights[obj] then vdRemoveSCP(obj) end
+end))
+
 local svC = setmetatable({}, {__mode = "k"})
 local function makeBB(part, offsetY, h)
     local bb = Instance.new("BillboardGui")
@@ -741,7 +957,14 @@ function update()
                 local vl = S.vlock
                 local vk = vl and vl.on and vl.set[plr]
                 if vk then c = (vk == "lock") and vl.colLock or vl.colFov end
-                if v.hl.FillColor ~= c then v.hl.FillColor, v.hl.OutlineColor = c, c end
+                if v.hl.FillColor ~= c then v.hl.FillColor = c end
+                if v.hl.OutlineColor ~= c then v.hl.OutlineColor = c end
+                v.hl.OutlineTransparency = 0
+                if key == "killer" then
+                    v.hl.FillTransparency = 0.45
+                else
+                    v.hl.FillTransparency = 0.6
+                end
                 local dist = lhrp and math.floor((hrp.Position - lhrp.Position).Magnitude)
                 -- satu baris: Nama [tag] berwarna + [72M] putih; string rich dicache, cuma dibuat ulang kalau berubah
                 local tag = TAG[key]
@@ -791,7 +1014,7 @@ function update()
     local cand = {}
     for cat, set in pairs(found) do
         local isGen = cat == "generator"
-        local enabled = S.cat[cat].on and (isGen or cat == "trap" or S.objOn)
+        local enabled = S.cat[cat].on and cat ~= "pallet" and (isGen or cat == "trap" or S.objOn)
         for inst in pairs(set) do
             if not inst:IsDescendantOf(workspace) then
                 set[inst] = nil
@@ -852,124 +1075,6 @@ S.espRestyle = function()
         if o.distLbl then o.distLbl.TextStrokeTransparency = st end
     end
     if selfBB.lbl then selfBB.lbl.TextStrokeTransparency = st end
-end
-local CONE_N = 12
-coneFolder = Instance.new("Folder")
-coneFolder.Name = tostring(math.random(1000000, 9999999))
-local coneW = {}
-for i = 1, CONE_N * 2 do
-    local w = Instance.new("WedgePart")
-    w.Anchored, w.CanCollide, w.CanQuery, w.CanTouch, w.CastShadow = true, false, false, false, false
-    w.Material = Enum.Material.Neon
-    w.Size = Vector3.new(0.05, 1, 1)
-    w.Parent = coneFolder
-    coneW[i] = w
-end
-local function mkLine(col)
-    local l = Instance.new("Part")
-    l.Anchored, l.CanCollide, l.CanQuery, l.CanTouch, l.CastShadow = true, false, false, false, false
-    l.Material = Enum.Material.Neon
-    l.Transparency = 0.15
-    l.Color = col
-    l.Size = Vector3.new(0.14, 0.14, 1)
-    l.Parent = coneFolder
-    return l
-end
-local coneLineA, coneLineB = mkLine(Color3.fromRGB(255, 255, 255)), mkLine(Color3.fromRGB(60, 255, 90))
-local function placeLine(l, origin, dir, len)
-    if dir.Magnitude < 0.01 then l.Transparency = 1 return end
-    dir = dir.Unit
-    l.Transparency = 0.15
-    l.Size = Vector3.new(0.14, 0.14, len)
-    l.CFrame = CFrame.lookAt(origin + dir * (len / 2), origin + dir * len)
-end
-local coneRP = RaycastParams.new()
-coneRP.FilterType = Enum.RaycastFilterType.Exclude
-coneRP.RespectCanCollide = true
-local function tri3(a, b, c, w1, w2)
-    local ab, ac, bc = b - a, c - a, c - b
-    local abd, acd, bcd = ab:Dot(ab), ac:Dot(ac), bc:Dot(bc)
-    if abd > acd and abd > bcd then c, a = a, c
-    elseif acd > bcd and acd > abd then a, b = b, a end
-    ab, ac, bc = b - a, c - a, c - b
-    if ac:Cross(ab).Magnitude < 1e-3 then w1.Transparency, w2.Transparency = 1, 1 return end
-    local right = ac:Cross(ab).Unit
-    local up = bc:Cross(right).Unit
-    local back = bc.Unit
-    local h = math.abs(ab:Dot(up))
-    w1.Size = Vector3.new(0.05, h, math.abs(ab:Dot(back)))
-    w1.CFrame = CFrame.fromMatrix((a + b) / 2, right, up, back)
-    w2.Size = Vector3.new(0.05, h, math.abs(ac:Dot(back)))
-    w2.CFrame = CFrame.fromMatrix((a + c) / 2, -right, up, -back)
-end
-local function groundAt(p, fy)
-    local r = workspace:Raycast(Vector3.new(p.X, fy + 4, p.Z), Vector3.new(0, -14, 0), coneRP)
-    if r and r.Normal.Y > 0.6 then return r.Position + Vector3.new(0, 0.12, 0) end
-    return Vector3.new(p.X, fy + 0.12, p.Z)
-end
-local coneC = {t = 0, ks = {}, selfK = false}
-function updateCone()
-    if S.lobby or not (S.cone.on or S.cone.line or S.cone.body) then coneFolder.Parent = nil return end
-    local now = os.clock()
-    if now - coneC.t > 0.15 then
-        coneC.t = now
-        coneC.selfK = roleOf(lp) == "killer"
-        coneC.ks = getKillers()
-        local ex = {coneFolder}
-        for _, p in ipairs(Players:GetPlayers()) do if p.Character then ex[#ex + 1] = p.Character end end
-        coneRP.FilterDescendantsInstances = ex
-    end
-    local k = coneC.ks[1]
-    if coneC.selfK or not (k and k.hrp.Parent) then coneFolder.Parent = nil return end
-    if now - (coneC.g or 0) < 0.033 and coneFolder.Parent then return end
-    coneC.g = now
-    local cl = k.char:GetAttribute("CamLook")
-    local look = (typeof(cl) == "Vector3") and cl or k.hrp.CFrame.LookVector
-    look = Vector3.new(look.X, 0, look.Z)
-    if look.Magnitude < 0.01 then
-        local lv = k.hrp.CFrame.LookVector
-        look = Vector3.new(lv.X, 0, lv.Z)
-    end
-    look = look.Unit
-    local prev = S.cone.look
-    if prev then
-        local mix = prev:Lerp(look, 0.4)
-        if mix.Magnitude > 0.05 then look = mix.Unit end
-    end
-    S.cone.look = look
-    local o = groundAt(k.hrp.Position, k.hrp.Position.Y - 3)
-    local half = math.rad(S.cone.angle / 2)
-    if S.cone.on then
-        local pts = {}
-        for i = 0, CONE_N do
-            local dir = CFrame.Angles(0, -half + 2 * half * (i / CONE_N), 0):VectorToWorldSpace(look)
-            pts[i] = groundAt(o + dir * S.cone.range, o.Y)
-        end
-        for i = 1, CONE_N do
-            local w1, w2 = coneW[i * 2 - 1], coneW[i * 2]
-            w1.Color, w2.Color = S.cone.color, S.cone.color
-            w1.Transparency, w2.Transparency = S.cone.transp, S.cone.transp
-            tri3(o, pts[i - 1], pts[i], w1, w2)
-        end
-    else
-        for i = 1, CONE_N * 2 do coneW[i].Transparency = 1 end
-    end
-    local head = k.char:FindFirstChild("Head")
-    local ho = head and head.Position or (k.hrp.Position + Vector3.new(0, 1.5, 0))
-    if S.cone.line then
-        coneLineA.Color = S.cone.lineColor
-        placeLine(coneLineA, ho, look, S.cone.lineLen)
-    else
-        coneLineA.Transparency = 1
-    end
-    if S.cone.body then
-        local lv = k.hrp.CFrame.LookVector
-        coneLineB.Color = S.cone.bodyColor
-        placeLine(coneLineB, ho - Vector3.new(0, 0.3, 0), Vector3.new(lv.X, 0, lv.Z), S.cone.lineLen)
-    else
-        coneLineB.Transparency = 1
-    end
-    coneFolder.Parent = workspace
 end
 -- cuqy Ror Auto Skill Check implementation (source block, UI removed).
 local UIS2 = UIS
@@ -2589,9 +2694,16 @@ do
         local key = c.key
         local target = c.player and cPlayers or cObj
         target:Toggle("T_" .. key, c.label, c.on,
-            function(v) S.cat[key].on = v end,
+            function(v)
+                if key == "pallet" and S.setPalletESP then S.setPalletESP(v)
+                elseif key == "window" and S.setVaultESP then S.setVaultESP(v)
+                else S.cat[key].on = v end
+            end,
             key ~= "chased" and {id = "C_" .. key, default = S.cat[key].color, cb = function(col) S.cat[key].color = col end} or nil)
     end
+    cObj:Toggle("ESP_SCP_Zombie", "ESP SCP Zombie", false, function(v)
+        if S.setSCPESP then S.setSCPESP(v) end
+    end)
     local cChase = sP:Group("Chase (dikejar killer)", 1)
     cChase:Slider("ESP_ChaseDist", "Jarak chase (0 = off)", 0, 120, 40, 5, function(v) S.chaseDist = v end, "m")
     local cRange = sW:Group("Jarak", 2)
@@ -2606,6 +2718,458 @@ do
     local cPerf = sD:Group("Performa ESP", 2)
     cPerf:Slider("ESP_Rate", "Refresh ESP", 100, 1000, 250, 50, function(v) S.espMs = v end, "ms")
     cPerf:Slider("ESP_HLMax", "Maks highlight objek", 0, 27, 8, 1, function(v) S.hlMax = v end)
+-- Killer Tracking / Threat Detection: exact vd_mobile reference implementation.
+xpcall(function()
+    local function setConn(_, connection) return track(connection) end
+    local function disconnect(_) end
+    local function logQuiet(...) end
+    -- CUQYPUQY Killer FOV: Line Always, Sensor Range, Always Length.
+    -- Kept isolated from the other CUQYPUQY systems.
+    local KillerFOV = {
+        LineEnabled = false,
+        SensorEnabled = false,
+        AlwaysLength = 50,
+        LineObjects = setmetatable({}, { __mode = "k" }),
+        SensorObjects = setmetatable({}, { __mode = "k" }),
+        Connection = nil,
+    }
+
+    local LINE_COLOR = Color3.fromRGB(248, 248, 255)
+    local ATTACK_COLOR = Color3.fromRGB(199, 21, 133)
+    local ATTACK_ANIMATIONS = {
+        [75258958842388] = true,
+        [96744338559260] = true,
+        [137846825408335] = true,
+        [139928639611415] = true,
+        [92098503722633] = true,
+        [84093948968516] = true,
+        [138045669415653] = true,
+        [137688077908355] = true,
+        [117886494230451] = true,
+    }
+
+    local function isKillerCharacter(char)
+        local plr = char and Players:GetPlayerFromCharacter(char)
+        return plr ~= nil and plr ~= lp and roleOf(plr) == "killer"
+    end
+
+    local function getLineColor(char)
+        local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+        local animator = humanoid and humanoid:FindFirstChildOfClass("Animator")
+        if not animator then return LINE_COLOR end
+
+        for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+            if track and track.IsPlaying then
+                local animationId
+                pcall(function()
+                    local raw = track.Animation and track.Animation.AnimationId
+                    animationId = tonumber(tostring(raw or ""):match("%d+"))
+                end)
+                if animationId and ATTACK_ANIMATIONS[animationId] then
+                    return ATTACK_COLOR
+                end
+            end
+        end
+        return LINE_COLOR
+    end
+
+    local function destroyLine(char)
+        local data = KillerFOV.LineObjects[char]
+        if not data then return end
+        for _, object in ipairs({
+            data.Beam, data.Endpoint, data.EndpointAttachment, data.StartAttachment
+        }) do
+            if object then pcall(function() object:Destroy() end) end
+        end
+        KillerFOV.LineObjects[char] = nil
+    end
+
+    local function destroySensor(char)
+        local parts = KillerFOV.SensorObjects[char]
+        if parts then
+            for _, part in ipairs(parts) do
+                if part then pcall(function() part:Destroy() end) end
+            end
+        end
+        KillerFOV.SensorObjects[char] = nil
+    end
+
+    local function cleanupCharacter(char)
+        destroyLine(char)
+        destroySensor(char)
+    end
+
+    local function createLine(char)
+        if not char or not char.Parent then return nil end
+        local head = char:FindFirstChild("Head")
+        if not head then return nil end
+
+        destroyLine(char)
+
+        local endpoint = Instance.new("Part")
+        endpoint.Name = "CUQYPUQY_KillerFOV_Endpoint"
+        endpoint.Anchored = true
+        endpoint.CanCollide = false
+        endpoint.CanTouch = false
+        endpoint.CanQuery = false
+        endpoint.CastShadow = false
+        endpoint.Shape = Enum.PartType.Ball
+        endpoint.Material = Enum.Material.Neon
+        endpoint.Color = LINE_COLOR
+        endpoint.Transparency = 0.04
+        endpoint.Size = Vector3.new(0.26, 0.26, 0.26)
+        endpoint.CFrame = CFrame.new(head.Position)
+        endpoint.Parent = workspace
+
+        local startAttachment = Instance.new("Attachment")
+        startAttachment.Name = "CUQYPUQY_KillerFOV_Start"
+        startAttachment.Position = Vector3.zero
+        startAttachment.Parent = head
+
+        local endpointAttachment = Instance.new("Attachment")
+        endpointAttachment.Name = "CUQYPUQY_KillerFOV_End"
+        endpointAttachment.Position = Vector3.zero
+        endpointAttachment.Parent = endpoint
+
+        local beam = Instance.new("Beam")
+        beam.Name = "CUQYPUQY_KillerFOV_LineAlways"
+        beam.Attachment0 = startAttachment
+        beam.Attachment1 = endpointAttachment
+        beam.FaceCamera = true
+        beam.LightEmission = 1
+        beam.LightInfluence = 0
+        beam.Segments = 1
+        beam.Width0 = 0.12
+        beam.Width1 = 0.12
+        beam.Transparency = NumberSequence.new(0.45)
+        beam.Color = ColorSequence.new(LINE_COLOR)
+        beam.Parent = endpoint
+
+        local rayParams = RaycastParams.new()
+        rayParams.FilterType = Enum.RaycastFilterType.Exclude
+        rayParams.IgnoreWater = true
+        local ignore = { char }
+        if lp.Character and lp.Character ~= char then
+            table.insert(ignore, lp.Character)
+        end
+        rayParams.FilterDescendantsInstances = ignore
+
+        local data = {
+            Beam = beam,
+            Endpoint = endpoint,
+            StartAttachment = startAttachment,
+            EndpointAttachment = endpointAttachment,
+            RayParams = rayParams,
+            LocalCharacter = lp.Character,
+            LastRaycast = 0,
+            LastLength = nil,
+            CurrentLength = KillerFOV.AlwaysLength,
+            TargetLength = KillerFOV.AlwaysLength,
+        }
+        KillerFOV.LineObjects[char] = data
+        return data
+    end
+
+    local function updateLine(char, dt)
+        if not char or not char.Parent then
+            destroyLine(char)
+            return
+        end
+
+        local head = char:FindFirstChild("Head")
+        local root = char:FindFirstChild("HumanoidRootPart")
+        if not head or not root then
+            destroyLine(char)
+            return
+        end
+
+        local data = KillerFOV.LineObjects[char]
+        if not data or not data.Endpoint or not data.Endpoint.Parent
+            or not data.Beam or not data.Beam.Parent
+            or not data.StartAttachment or not data.StartAttachment.Parent
+            or not data.EndpointAttachment or not data.EndpointAttachment.Parent then
+            data = createLine(char)
+            if not data then return end
+        end
+
+        local look = root.CFrame.LookVector
+        if look.Magnitude <= 0.001 then return end
+        look = look.Unit
+
+        local localCharacter = lp.Character
+        if data.LocalCharacter ~= localCharacter then
+            data.LocalCharacter = localCharacter
+            local ignore = { char }
+            if localCharacter and localCharacter ~= char then
+                table.insert(ignore, localCharacter)
+            end
+            data.RayParams.FilterDescendantsInstances = ignore
+            data.LastRaycast = 0
+        end
+
+        local length = math.clamp(tonumber(KillerFOV.AlwaysLength) or 50, 10, 100)
+        local targetLength = length
+        local now = tick()
+        if data.LastRaycast == 0 or now - data.LastRaycast >= 0.055
+            or not data.LastLength or math.abs(data.LastLength - length) >= 0.05 then
+            local hit = workspace:Raycast(head.Position, look * length, data.RayParams)
+            if hit then
+                targetLength = math.clamp(hit.Distance - data.Endpoint.Size.X * 0.5, 0.12, length)
+            end
+            data.LastRaycast = now
+            data.LastLength = length
+            data.TargetLength = targetLength
+        else
+            targetLength = data.TargetLength or length
+        end
+
+        local currentLength = tonumber(data.CurrentLength) or length
+        if typeof(dt) == "number" and dt > 0 then
+            local alpha = 1 - math.exp(-18 * math.clamp(dt, 0, 0.1))
+            currentLength = currentLength + (targetLength - currentLength) * alpha
+            if math.abs(targetLength - currentLength) < 0.015 then
+                currentLength = targetLength
+            end
+        else
+            currentLength = targetLength
+        end
+        data.CurrentLength = currentLength
+        data.TargetLength = targetLength
+
+        local color = getLineColor(char)
+        data.Beam.Color = ColorSequence.new(color)
+        data.Endpoint.Color = color
+        data.Endpoint.CFrame = CFrame.new(head.Position + look * currentLength)
+        data.StartAttachment.Position = Vector3.zero
+        data.EndpointAttachment.Position = Vector3.zero
+        data.Beam.Enabled = true
+    end
+
+    local function createSensorPart()
+        local part = Instance.new("Part")
+        part.Name = "CUQYPUQY_KillerFOV_SensorRange"
+        part.Anchored = true
+        part.CanCollide = false
+        part.CanTouch = false
+        part.CanQuery = false
+        part.CastShadow = false
+        part.Material = Enum.Material.Neon
+        part.Color = LINE_COLOR
+        part.Transparency = 0.02
+        part.Size = Vector3.new(0.0825, 0.0825, 0.1)
+        part.Parent = workspace
+        return part
+    end
+
+    local function drawSensorSegment(part, fromPosition, toPosition)
+        local delta = toPosition - fromPosition
+        local length = delta.Magnitude
+        if length <= 0.001 then
+            part.Transparency = 1
+            return
+        end
+        part.Transparency = 0.05
+        part.Size = Vector3.new(0.0825, 0.0825, length)
+        part.CFrame = CFrame.lookAt((fromPosition + toPosition) * 0.5, toPosition)
+    end
+
+    local function updateSensor(char)
+        if not KillerFOV.SensorEnabled or not char or not char.Parent then
+            destroySensor(char)
+            return
+        end
+
+        local root = char:FindFirstChild("HumanoidRootPart")
+        if not root then return end
+
+        local look = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z)
+        if look.Magnitude <= 0.01 then return end
+        look = look.Unit
+        local right = Vector3.new(-look.Z, 0, look.X)
+
+        local y = root.Position.Y - 3
+        local halfWidth, forwardLength, curveDepth = 7.85, 11.5, 3
+        local startPoint = Vector3.new(
+            root.Position.X + look.X * 0.8, y,
+            root.Position.Z + look.Z * 0.8
+        )
+        local leftEnd = Vector3.new(
+            root.Position.X + look.X * forwardLength - right.X * halfWidth, y,
+            root.Position.Z + look.Z * forwardLength - right.Z * halfWidth
+        )
+        local rightEnd = Vector3.new(
+            root.Position.X + look.X * forwardLength + right.X * halfWidth, y,
+            root.Position.Z + look.Z * forwardLength + right.Z * halfWidth
+        )
+
+        local parts = KillerFOV.SensorObjects[char]
+        if not parts or #parts ~= 9 then
+            destroySensor(char)
+            parts = {}
+            for i = 1, 9 do parts[i] = createSensorPart() end
+            KillerFOV.SensorObjects[char] = parts
+        end
+
+        drawSensorSegment(parts[1], startPoint, leftEnd)
+        drawSensorSegment(parts[2], startPoint, rightEnd)
+
+        local curvePoints = {}
+        for i = 0, 7 do
+            local t = i / 7
+            local sideOffset = -halfWidth + 2 * halfWidth * t
+            local forwardOffset = math.sin(math.pi * t) * curveDepth
+            local point = root.Position + look * (forwardLength + forwardOffset) + right * sideOffset
+            curvePoints[i + 1] = Vector3.new(point.X, y, point.Z)
+        end
+        for i = 1, 7 do
+            drawSensorSegment(parts[i + 2], curvePoints[i], curvePoints[i + 1])
+        end
+
+        for _, part in ipairs(parts) do
+            part.Color = LINE_COLOR
+            part.Material = Enum.Material.Neon
+            part.Transparency = 0.02
+        end
+    end
+
+    local function refreshKillerObjects()
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= lp and plr.Character then
+                local char = plr.Character
+                if roleOf(plr) == "killer" then
+                    if KillerFOV.LineEnabled then updateLine(char) end
+                    if KillerFOV.SensorEnabled then updateSensor(char) end
+                else
+                    cleanupCharacter(char)
+                end
+            end
+        end
+        for char in pairs(KillerFOV.LineObjects) do
+            if not char or not char.Parent or not isKillerCharacter(char) or not KillerFOV.LineEnabled then
+                destroyLine(char)
+            end
+        end
+        for char in pairs(KillerFOV.SensorObjects) do
+            if not char or not char.Parent or not isKillerCharacter(char) or not KillerFOV.SensorEnabled then
+                destroySensor(char)
+            end
+        end
+    end
+
+    local function ensureLoop()
+        if KillerFOV.Connection then return end
+        KillerFOV.Connection = RS.RenderStepped:Connect(function(dt)
+            if not KillerFOV.LineEnabled and not KillerFOV.SensorEnabled then
+                return
+            end
+            for _, plr in ipairs(Players:GetPlayers()) do
+                if plr ~= lp and plr.Character then
+                    local char = plr.Character
+                    if roleOf(plr) == "killer" then
+                        if KillerFOV.LineEnabled then
+                            pcall(updateLine, char, dt)
+                        else
+                            destroyLine(char)
+                        end
+                        if KillerFOV.SensorEnabled then
+                            pcall(updateSensor, char)
+                        else
+                            destroySensor(char)
+                        end
+                    else
+                        cleanupCharacter(char)
+                    end
+                end
+            end
+            for char in pairs(KillerFOV.LineObjects) do
+                if not char or not char.Parent or not isKillerCharacter(char) or not KillerFOV.LineEnabled then
+                    destroyLine(char)
+                end
+            end
+            for char in pairs(KillerFOV.SensorObjects) do
+                if not char or not char.Parent or not isKillerCharacter(char) or not KillerFOV.SensorEnabled then
+                    destroySensor(char)
+                end
+            end
+        end)
+    end
+
+    local function stopLoopIfIdle()
+        if not KillerFOV.LineEnabled and not KillerFOV.SensorEnabled then
+            if KillerFOV.Connection then
+                KillerFOV.Connection:Disconnect()
+                KillerFOV.Connection = nil
+            end
+            for char in pairs(KillerFOV.LineObjects) do destroyLine(char) end
+            for char in pairs(KillerFOV.SensorObjects) do destroySensor(char) end
+        end
+    end
+
+    local function setLineAlways(enabled)
+        KillerFOV.LineEnabled = enabled == true
+        if KillerFOV.LineEnabled then
+            ensureLoop()
+            refreshKillerObjects()
+        else
+            for char in pairs(KillerFOV.LineObjects) do destroyLine(char) end
+            stopLoopIfIdle()
+        end
+    end
+
+    local function setSensorRange(enabled)
+        KillerFOV.SensorEnabled = enabled == true
+        if KillerFOV.SensorEnabled then
+            ensureLoop()
+            refreshKillerObjects()
+        else
+            for char in pairs(KillerFOV.SensorObjects) do destroySensor(char) end
+            stopLoopIfIdle()
+        end
+    end
+
+    local function setAlwaysLength(value)
+        KillerFOV.AlwaysLength = math.clamp(tonumber(value) or 50, 10, 100)
+        for char, data in pairs(KillerFOV.LineObjects) do
+            if data then
+                data.LastRaycast = 0
+                data.LastLength = nil
+                data.TargetLength = KillerFOV.AlwaysLength
+            end
+            if char and char.Parent and KillerFOV.LineEnabled then
+                pcall(updateLine, char)
+            end
+        end
+    end
+
+    setConn("cuqy_KillerFOV_PlayerRemoving", Players.PlayerRemoving:Connect(function(plr)
+        if plr.Character then cleanupCharacter(plr.Character) end
+        disconnect("cuqy_KillerFOV_Char_" .. tostring(plr.UserId))
+    end))
+    setConn("cuqy_KillerFOV_PlayerAdded", Players.PlayerAdded:Connect(function(plr)
+        if plr ~= lp then
+            setConn("cuqy_KillerFOV_Char_" .. tostring(plr.UserId), plr.CharacterRemoving:Connect(function(char)
+                cleanupCharacter(char)
+            end))
+        end
+    end))
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= lp then
+            setConn("cuqy_KillerFOV_Char_" .. tostring(plr.UserId), plr.CharacterRemoving:Connect(function(char)
+                cleanupCharacter(char)
+            end))
+        end
+    end
+
+    S.ktClear = function()
+        pcall(function() setLineAlways(false) end)
+        pcall(function() setSensorRange(false) end)
+    end
+    local cTrack = sP:Group("Killer Tracking", 2)
+    cTrack:Toggle("KT_Line", "Killer Tracking", false, function(v) setLineAlways(v == true) end)
+    cTrack:Toggle("KT_Threat", "Threat Detection", false, function(v) setSensorRange(v == true) end)
+    cTrack:Slider("KT_Distance", "Killer Distance", 10, 100, 50, 5, function(v) setAlwaysLength(v) end, "m")
+end, function(e) logQuiet("[CUQYPUQY] Killer FOV error: " .. tostring(e)) end)
+
     local cKDet = sD:Group("Detektor jenis killer", 1)
     local killerPopup, killerPopupLabel
     cKDet:Toggle("PAR_KillerDetector", "Detektor jenis killer", false, function(v)
@@ -2661,15 +3225,6 @@ do
             task.wait(0.8)
         end
     end)
-    local cCone = sP:Group("Area liat killer (tanah)", 2)
-    cCone:Toggle("Cone_On", "Aktif", true, function(v) S.cone.on = v end)
-    cCone:Slider("Cone_Angle", "Sudut area killer", 20, 120, 60, 5, function(v) S.cone.angle = v end)
-    cCone:Toggle("Cone_Line", "Garis arah kamera", true, function(v) S.cone.line = v end,
-        {id = "Cone_LineCol", default = S.cone.lineColor, cb = function(c) S.cone.lineColor = c end})
-    cCone:Toggle("Cone_Body", "Garis arah badan", false, function(v) S.cone.body = v end,
-        {id = "Cone_BodyCol", default = S.cone.bodyColor, cb = function(c) S.cone.bodyColor = c end})
-    cCone:Slider("Cone_LineLen", "Panjang garis", 5, 40, 15, 5, function(v) S.cone.lineLen = v end, "m")
-    cCone:Slider("Cone_Range", "Jarak area killer", 10, 80, 35, 5, function(v) S.cone.range = v end, "m")
     -- Radar Rat (Jacket mask Rat): cakram tipis di tanah sekitar killer. Merah 40 stud = aura survivor kebuka 4 dtk; kuning 80 stud = killer dapat speed boost 8.6% kalau ga ada survivor di dalamnya.
     -- Mask Jacket (kata user): Richard, Tony, Brandon, Jake, Ritcher, Graham, Alex. Rat = Richter/Ritcher (belum terverifikasi di atribut Mask, cuma Richard & Tony yang pernah ke-scan), dicocokin ke "rat"/"richter"/"ritcher"; label di bawah nampilin nama mask killer sekarang buat ngecek.
     local R = {on = false, warn = true, any = false, t = 0, inside = false, mask = "-"}
@@ -3294,6 +3849,8 @@ do local function parryInit()
     local cPar = tSurv:Group("Auto parry (Dagger)", 2)
     cPar:Toggle("PAR_On", "Auto Parry", false, function(v)
         S.parry.on = v
+        S.parry.circle = v
+        notify("Auto Parry", v and "ON — Auto Parry ON" or "OFF — Auto Parry OFF")
         if v and S.sa and S.sa.on and Reg.SA_On then
             Reg.SA_On.set(false)
             notify("Auto parry", "Silent aim dimatiin (item beda)")
@@ -3316,7 +3873,7 @@ do local function parryInit()
     cPar:Slider("PAR_DelayOff", "Tambah / kurang delay", -0.15, 0.2, 0, 0.01, function(v) S.parry.delayOff = v end, "dtk")
     cPar:Toggle("PAR_Lunge", "Skip kalau ketutup", true, function(v) S.parry.lunge = v S.parry.losGate = v end)
     cPar:Toggle("PAR_Notif", "Notif kalau parry gagal", true, function(v) S.parry.notifFail = v end)
-    cPar:Toggle("PAR_Circle", "Garis zona parry", true, function(v) S.parry.circle = v end,
+    cPar:Toggle("PAR_Circle", "Garis zona parry", true, function(v) S.parry.circle = (v == true and S.parry.on == true) end,
         {id = "PAR_CircleCol", default = S.parry.color, cb = function(c) S.parry.color = c end})
     local stLbl = cPar:Label("Status: OFF")
     local cParX = tSurv:Group("Auto parry - lanjutan", 2)
@@ -4533,7 +5090,7 @@ do local function parryInit()
             end
             local r = P.circR or P.dist
             local want = false
-            if P.circle and not S.lobby and hum.Health > 0 and S.awake("dagger") then
+            if P.on and P.circle and not S.lobby and hum.Health > 0 and S.awake("dagger") then
                 local now = os.clock()
                 if now - ringT > 0.12 then
                     ringT = now
@@ -4608,7 +5165,7 @@ do local function parryInit()
 end parryInit() end
 do
     -- Silent aim Twist of Fate: ganti aimDirection milik game (modul), tanpa hook remote
-    S.sa = {on = false, radius = 150, maxDist = 150, maxAngle = 180, flat = false, predict = false, circle = true, calls = 0, angleMode = true, fovAngle = 120, part = "Auto", tracer = true, thick = 2, speed = 800, drop = 0, aimMode = "Pas aiming", lastCall = 0}
+    S.sa = {on = false, radius = 150, maxDist = 150, maxAngle = 180, flat = false, predict = true, circle = true, calls = 0, angleMode = true, fovAngle = 120, part = "Auto", tracer = true, thick = 2, speed = 800, drop = 0, aimMode = "Pas aiming", lastCall = 0}
     local cSA = tSurv:Group("Silent aim (Twist of Fate)", 1)
     local saLbl = cSA:Label("Status: OFF")
     addPCKeybind(cSA, "SilentAim")
@@ -4742,31 +5299,68 @@ do
         return dir, math.max(0.04, D / (speed * math.cos(th))), disc >= 0
     end
     S.ballistic = ballistic
+    -- Motion tracker: simpan velocity tersaring dan akselerasi perubahan arah setiap frame.
+    -- Ini membuat prediksi tetap mengikuti killer yang zigzag, bukan hanya membaca velocity saat menembak.
+    local saMotion = setmetatable({}, {__mode = "k"})
+    local function sampleSAMotion()
+        local now = os.clock()
+        for _, k in ipairs(getKillers()) do
+            local char, hrp = k.char, k.hrp
+            if char and hrp and hrp.Parent then
+                local raw = hrp.AssemblyLinearVelocity or Vector3.zero
+                local old = saMotion[char]
+                if old then
+                    local dt = math.clamp(now - old.t, 0.008, 0.12)
+                    local filtered = old.v:Lerp(raw, math.clamp(dt * 14, 0, 1))
+                    local rawAcc = (filtered - old.v) / dt
+                    local accel = old.a:Lerp(rawAcc, math.clamp(dt * 10, 0, 1))
+                    saMotion[char] = {p = hrp.Position, v = filtered, a = accel, t = now}
+                else
+                    saMotion[char] = {p = hrp.Position, v = raw, a = Vector3.zero, t = now}
+                end
+            end
+        end
+    end
+    track(RS.Heartbeat:Connect(function()
+        if running and S.sa.on then pcall(sampleSAMotion) end
+    end))
+
     local function leadPoint(part, origin)
         local hrp = part.Parent and part.Parent:FindFirstChild("HumanoidRootPart")
-        local v = hrp and hrp.AssemblyLinearVelocity or Vector3.zero
         local pos = part.Position
-        if v.Magnitude < 1 then return pos end
-        local t = (pos - origin).Magnitude / S.sa.speed
-        local p = pos
-        for _ = 1, 3 do
-            p = pos + v * t
-            t = (p - origin).Magnitude / S.sa.speed
+        if not hrp then return pos end
+        local rec = saMotion[part.Parent]
+        local v = (rec and rec.v) or hrp.AssemblyLinearVelocity or Vector3.zero
+        local a = (rec and rec.a) or Vector3.zero
+        -- GetNetworkPing umumnya RTT; hanya sebagian kecil yang dipakai agar tidak over-lead.
+        local ping = 0
+        pcall(function() ping = math.clamp(tonumber(lp:GetNetworkPing()) or 0, 0, 0.35) * 0.25 end)
+        local speed = math.max(1, tonumber(S.sa.speed) or 800)
+        local t = math.clamp((pos - origin).Magnitude / speed + ping, 0.025, 0.35)
+        local predicted = pos
+        for _ = 1, 4 do
+            local accelTerm = a * (0.5 * t * t)
+            if accelTerm.Magnitude > 10 then accelTerm = accelTerm.Unit * 10 end
+            predicted = pos + v * t + accelTerm
+            t = math.clamp((predicted - origin).Magnitude / speed + ping, 0.025, 0.35)
         end
-        return p
+        return predicted
     end
     -- true kalau part masuk area bidik; angka kedua = jarak ke tengah (px atau derajat), dipakai buat milih yang paling dekat
-    local function inAim(cam, part, c)
+    local function inAimPoint(cam, point, c)
         if S.sa.angleMode then
-            local dir = part.Position - cam.CFrame.Position
+            local dir = point - cam.CFrame.Position
             if dir.Magnitude < 0.1 then return true, 0 end
             local a = math.deg(math.acos(math.clamp(dot3(cam.CFrame.LookVector, dir.Unit), -1, 1)))
             return a <= S.sa.fovAngle / 2, a
         end
-        local v, on = cam:WorldToViewportPoint(part.Position)
+        local v, on = cam:WorldToViewportPoint(point)
         if not (on and v.Z > 0) then return false end
         local d = (Vector2.new(v.X, v.Y) - c).Magnitude
         return d <= S.sa.radius, d
+    end
+    local function inAim(cam, part, c)
+        return inAimPoint(cam, part.Position, c)
     end
     -- killer asli: Team "Killer" / atribut IsKiller, Role (sama kayak yang dipakai game).
     -- getKillers() itu nebak longgar dari nama atribut apa aja, makanya survivor kadang ikut kebaca killer.
@@ -4801,19 +5395,22 @@ do
         if not (cam and myHrp) then return nil, "kamera/karakter ga ada" end
         origin = origin or myHrp.Position
         local c = cam.ViewportSize / 2
-        local best, bestD, bestKey, any = nil, nil, nil, false
+        local best, bestD, bestKey, bestProbe, any = nil, nil, nil, nil, false
         for _, k in ipairs(strictKillers()) do
             if k.char ~= myCh then
                 any = true
                 local part, key = aimPart(k.char, k.hrp, origin)
-                if (part.Position - myHrp.Position).Magnitude <= S.sa.maxDist then
-                    local ok, d = inAim(cam, part, c)
-                    if ok and (not bestD or d < bestD) then best, bestD, bestKey = part, d, key end
+                local probe = (S.sa.predict and leadPoint(part, origin)) or part.Position
+                if (probe - myHrp.Position).Magnitude <= S.sa.maxDist then
+                    local ok, d = inAimPoint(cam, probe, c)
+                    if ok and (not bestD or d < bestD) then
+                        best, bestD, bestKey, bestProbe = part, d, key, probe
+                    end
                 end
             end
         end
         if not best then return nil, any and "killer di luar area bidik/jarak" or "killer ga kedeteksi" end
-        return best, {key = bestKey, clear = rayClear(origin, best.Position)}
+        return best, {key = bestKey, clear = rayClear(origin, bestProbe or best.Position), targetPos = bestProbe or best.Position}
     end
     local function computeDir()
         local origin = muzzlePos()
@@ -4839,7 +5436,7 @@ do
             end
             d = dir
         else
-            local tp = S.sa.predict and leadPoint(part, origin) or part.Position
+            local tp = info.targetPos or part.Position
             d = tp - origin
             if S.sa.flat then d = Vector3.new(d.X, 0, d.Z) end
         end
@@ -4934,7 +5531,7 @@ do
     tracer.Visible = false
     tracer.Parent = saGui
     local COL_OK, COL_BLOCK = Color3.fromRGB(0, 255, 80), Color3.fromRGB(255, 50, 50)
-    local trPart, trClear, trSrc, trT = nil, false, nil, 0
+    local trPart, trPos, trClear, trSrc, trT = nil, nil, false, nil, 0
     track(RS.RenderStepped:Connect(function(dt)
         local cam = workspace.CurrentCamera
         if not (running and S.sa.on and S.sa.tracer and cam and S.awake("tof") and isAiming()) then
@@ -4950,14 +5547,14 @@ do
                 local h = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
                 origin = h and h.Position
             end
-            trPart = nil
+            trPart, trPos = nil, nil
             if origin then
                 local ok, part, info = pcall(pickTarget, origin)
-                if ok and part and info then trPart, trClear = part, info.clear end
+                if ok and part and info then trPart, trPos, trClear = part, info.targetPos or part.Position, info.clear end
             end
         end
         if not (trPart and trPart.Parent) then tracer.Visible = false return end
-        local ev = cam:WorldToViewportPoint(trPart.Position)
+        local ev = cam:WorldToViewportPoint(trPos or trPart.Position)
         if ev.Z <= 0 then tracer.Visible = false return end
         local a
         if trSrc and trSrc.Parent then
@@ -5195,7 +5792,7 @@ do
     local function skip(i)
         local p = i
         while p and p ~= workspace do
-            if charSet[p] or p == espFolder or p == coneFolder then return true end
+            if charSet[p] or p == espFolder then return true end
             p = p.Parent
         end
         local cam = workspace.CurrentCamera
@@ -5484,8 +6081,8 @@ local cAM = tMisc:Group("Anti lag: map", 2)
 do
     -- Mode hemat lag: satu tap nyalain semua anti lag (efek + map) dan ngurangin beban ESP/cone. Dimatiin = balik ke setelan sebelumnya. Ga disimpan ke config.
     local LITE_IDS = {"AL_Particles", "AL_PostFX", "AL_Shadows", "AL_Quality", "AL_Sky", "AL_Tex", "AL_White", "AL_Grass", "AL_Trees", "AL_Lights", "AL_Perf",
-        "ESP_Rate", "ESP_HLMax", "ESP_Outline", "ESP_ObjDist", "ESP_TextDist", "Cone_On"}
-    local LITE_SET = {ESP_Rate = 600, ESP_HLMax = 3, ESP_Outline = false, ESP_ObjDist = false, ESP_TextDist = 100, Cone_On = false}
+        "ESP_Rate", "ESP_HLMax", "ESP_Outline", "ESP_ObjDist", "ESP_TextDist"}
+    local LITE_SET = {ESP_Rate = 600, ESP_HLMax = 3, ESP_Outline = false, ESP_ObjDist = false, ESP_TextDist = 100}
     local saved
     cAL:Toggle("LITE_On", "MODE HEMAT LAG (satu tap)", false, function(v)
         if v then
@@ -7860,7 +8457,6 @@ task.spawn(function()
 end)
 local arLast, arBase, arRatio
 track(RS.RenderStepped:Connect(function(dt)
-    pcall(updateCone)
     fpsAcc, fpsN = fpsAcc + dt, fpsN + 1
     local c = workspace.CurrentCamera
     if c and S.fov.on then
@@ -7985,8 +8581,11 @@ function cleanup()
     pcall(function() if S.spRestore then S.spRestore() end end)
     for plr in pairs(pvis) do destroyPlayerVis(plr) end
     for inst in pairs(ovis) do destroyObj(inst) end
+    pcall(function() if S.ktClear then S.ktClear() end end)
+    pcall(function() if S.scpClear then S.scpClear() end end)
+    pcall(function() if S.vaultClear then S.vaultClear() end end)
+    pcall(function() for obj in pairs(vdPalletHighlights) do vdRemovePallet(obj) end end)
     pcall(function() espFolder:Destroy() end)
-    pcall(function() coneFolder:Destroy() end)
     pcall(function() if S.ratFolder then S.ratFolder:Destroy() end end)
     pcall(function() if S.parryCircle then S.parryCircle:Destroy() end end)
     S.fb.on, S.al.shadows = false, false
