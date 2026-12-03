@@ -1273,7 +1273,7 @@ local function AS_Perfect()
         if dt>0 then
             local ls=AS_Delta(AutoSkill.PerfLastLR,lr)/dt
             local pr=(lr+ls*dt*0)%360
-            if AS_Crossed(AutoSkill.PerfLastLR,pr,(gr+104)%360,(gr+108)%360) then
+            if AS_Crossed(AutoSkill.PerfLastLR,pr,(gr+108)%360,(gr+112)%360) then
                 AutoSkill.PerfHasClicked=true
                 AS_PressSkill()
             end
