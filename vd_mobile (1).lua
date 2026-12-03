@@ -4216,6 +4216,18 @@ getgenv().CUQYPUQYState = CUQYPUQYState
 -- ============================================================
 CUQYPUQYState.AutoParryV1 = false
 do
+    pcall(function()
+        local previous = getgenv().CUQYPUQY_AutoParryV1
+        if previous then
+            previous.Enabled = false
+            previous.CircleVisible = false
+            if type(previous.Destroy) == "function" then previous.Destroy() end
+        end
+    end)
+    pcall(function()
+        local stale = workspace:FindFirstChild("CUQYPUQY_ParryCircleVisualV1")
+        if stale then stale:Destroy() end
+    end)
 local AP
 do
     local W = getgenv()
@@ -4864,12 +4876,14 @@ do
     function AP.SetEnabled(value)
         AP.Enabled = value == true
         CUQYPUQYState.AutoParryV1 = AP.Enabled
+        if not AP.Enabled then cleanupRing() end
     end
     function AP.SetRange(value)
         AP.Range = math.clamp(tonumber(value) or 14, 5, 35)
     end
     function AP.SetRangeESP(value)
         AP.CircleVisible = value == true
+        if not AP.CircleVisible then cleanupRing() end
     end
     function AP.SetFaceSensitivity(value)
         AP.FaceSensitivity = math.clamp(tonumber(value) or 10, 0, 10)
@@ -4885,6 +4899,15 @@ do
         state.ActiveClient = nil
         _G.CUQYPUQY_ActiveParryClient = nil
         state.LastGcScan = 0
+    end
+    function AP.Destroy()
+        AP.Enabled = false
+        AP.CircleVisible = false
+        cleanupRing()
+        for _, connection in ipairs(Connections) do
+            pcall(function() connection:Disconnect() end)
+        end
+        table.clear(Connections)
     end
 end
 
@@ -4947,6 +4970,19 @@ end
 -- ============================================================
 do
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+pcall(function()
+    local previous = getgenv().CUQYPUQY_cuqyParry
+    if previous then
+        previous.Enabled = false
+        previous.CircleVisible = false
+        if type(previous.Destroy) == "function" then previous.Destroy() end
+    end
+end)
+pcall(function()
+    for _, stale in ipairs(workspace:GetChildren()) do
+        if stale.Name == "cuqy_ParryCircleAnchor" then stale:Destroy() end
+    end
+end)
 getgenv().CUQYPUQY_cuqyParry = (function()
     local AP = { Enabled = false, Range = 14, FaceSensitivity = 10, AggressiveMode = false, CircleVisible = false, RangeColor = Color3.fromRGB(255, 255, 255), Distance = 15, FaceBias = 10, CircleAnimation = "Pop" }
     local AttackSkip = { ["106871536134254"] = false, ["117070354890871"] = false, ["73681849513551"] = false, ["100014992013740"] = false }
@@ -5455,11 +5491,20 @@ getgenv().CUQYPUQY_cuqyParry = (function()
         ringAdornment.Transparency = math.clamp(displayedTrans, 0, 1)
     end))
 
-    function AP.SetEnabled(v) AP.Enabled = v == true end
+    function AP.SetEnabled(v)
+        AP.Enabled = v == true
+        if not AP.Enabled then cleanupRing() end
+    end
+    function AP.SetRangeVisible(v)
+        AP.CircleVisible = v == true
+        if not AP.CircleVisible then cleanupRing() end
+    end
     function AP.Destroy()
         AP.Enabled = false
+        AP.CircleVisible = false
         cleanupRing()
         for _, c in ipairs(Connections) do pcall(function() c:Disconnect() end) end
+        table.clear(Connections)
     end
     return AP
 end)()
@@ -8022,147 +8067,172 @@ end
     end, onBlockError("jerk off"))
 
     xpcall(function()
-local VisualCamera = CreateSection(VisualTab, "FIELD OF VIEW", false)
+        -- All camera controls live in the same section so the cards cannot overlap.
+        local VisualCamera = CreateSection(VisualTab, "FIELD OF VIEW", false)
+        local ST = { On = false, Amount = 0.67 }
+        local CS = { On = false, Level = 3, Focus = nil }
+        local cameraFovState = {
+            CustomEnabled = false,
+            CustomValue = 70,
+            OriginalByCamera = setmetatable({}, { __mode = "k" }),
+            LastCamera = nil,
+            LastAppliedFov = nil,
+            ExternalZoomUntil = 0,
+        }
+        local povState = { Mode = "Default", Distance = 14, Original = nil }
 
-
--- Custom FOV and Lock FOV are independent toggles; Lock FOV takes priority.
--- Camera writes are blocked while the game is handling zoom/aim or a Scriptable camera.
-local function cuqyCameraWriteBlocked(cam)
-    if not cam or cam.CameraType == Enum.CameraType.Scriptable then return true end
-    if UserInputService:GetFocusedTextBox() then return true end
-    local ok, held = pcall(function()
-        return UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
-    end)
-    return ok and held == true
-end
-local cameraFovState = {
-    CustomEnabled = false,
-    CustomValue = 70,
-    LockEnabled = false,
-    LockValue = 80,
-    OriginalByCamera = setmetatable({}, { __mode = "k" }),
-    LastCamera = nil,
-    LastAppliedFov = nil,
-    ExternalZoomUntil = 0,
-}
-
-CreateToggle(VisualCamera, "Custom FOV", false, function(enabled)
-    cameraFovState.CustomEnabled = enabled and true or false
-end)
-CreateSlider(VisualCamera, "FOV", 40, 120, 70, " deg", function(v)
-    cameraFovState.CustomValue = math.clamp(tonumber(v) or 70, 40, 120)
-end)
-
-CreateToggle(VisualCamera, "Lock FOV", false, function(enabled)
-    cameraFovState.LockEnabled = enabled and true or false
-end)
-CreateSlider(VisualCamera, "Lock FOV Value", 40, 120, 80, " deg", function(v)
-    cameraFovState.LockValue = math.clamp(tonumber(v) or 80, 40, 120)
-end)
-
--- Re-apply camera settings each frame because some games overwrite them.
-pcall(function() RunService:UnbindFromRenderStep("cuqy_CameraControls") end)
-RunService:BindToRenderStep("cuqy_CameraControls", Enum.RenderPriority.Last.Value + 2, function()
-    local cam = workspace.CurrentCamera
-    if not cam then return end
-    if cuqyCameraWriteBlocked(cam) then return end
-
-    local targetFov
-    if cameraFovState.LockEnabled then
-        targetFov = cameraFovState.LockValue
-    elseif cameraFovState.CustomEnabled then
-        targetFov = cameraFovState.CustomValue
-    end
-
-    -- Saat game mengubah FOV karena zoom/aim, jangan melawannya.
-    -- Perubahan yang tidak berasal dari write terakhir kita dianggap sebagai zoom bawaan game.
-    if cameraFovState.LastCamera ~= cam then
-        cameraFovState.LastCamera = cam
-        cameraFovState.LastAppliedFov = nil
-        cameraFovState.ExternalZoomUntil = 0
-    elseif cameraFovState.LastAppliedFov
-        and math.abs(cam.FieldOfView - cameraFovState.LastAppliedFov) > 1.5 then
-        cameraFovState.ExternalZoomUntil = os.clock() + 0.35
-    end
-
-    if targetFov and os.clock() >= cameraFovState.ExternalZoomUntil then
-        if cameraFovState.OriginalByCamera[cam] == nil then
-            cameraFovState.OriginalByCamera[cam] = cam.FieldOfView
-        end
-        if math.abs(cam.FieldOfView - targetFov) > 0.05 then
-            cam.FieldOfView = targetFov
-        end
-        cameraFovState.LastAppliedFov = targetFov
-    elseif not targetFov and next(cameraFovState.OriginalByCamera) ~= nil then
-        for savedCamera, originalFov in pairs(cameraFovState.OriginalByCamera) do
-            if savedCamera then
-                pcall(function() savedCamera.FieldOfView = originalFov end)
+        local function skillCheckVisible()
+            for _, guiName in ipairs({ "SkillCheckPromptGui", "SkillCheckPromptGui-con" }) do
+                local root = PGui2:FindFirstChild(guiName, true)
+                local check = root and root:FindFirstChild("Check", true)
+                if check and check.Visible then return true end
             end
-            cameraFovState.OriginalByCamera[savedCamera] = nil
+            return false
         end
-        cameraFovState.LastAppliedFov = nil
-    end
-end)
-    end, onBlockError("field of view"))
+        local function cuqyCameraWriteBlocked(cam)
+            if not cam or cam.CameraType == Enum.CameraType.Scriptable then return true end
+            if UserInputService:GetFocusedTextBox() or skillCheckVisible() then return true end
+            local ok, held = pcall(function()
+                return UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+            end)
+            return ok and held == true
+        end
 
-    xpcall(function()
-xpcall(function()
-    -- Camera Stretch: layar tampak melebar (efek stretched resolution) dengan menskalakan sumbu Y kamera.
-    local ST = { On = false, Amount = 0.67 }
-    pcall(function() RunService:UnbindFromRenderStep("cuqy_CameraStretch") end)
-    RunService:BindToRenderStep("cuqy_CameraStretch", Enum.RenderPriority.Last.Value + 1, function()
-        if not ST.On then return end
-        local cam = workspace.CurrentCamera
-        if not cam then return end
-        -- Camera Stretch sebelumnya menulis CFrame setiap frame dan menumpuk transformasi.
-        -- Itu menyebabkan twist/drift saat aim. Biarkan kontrol kamera game tetap memegang CFrame.
-        -- POV/FOV tetap aman; tidak ada transformasi CFrame paksa di sini.
-        if cuqyCameraWriteBlocked(cam) then return end
-    end)
-    local StretchSection = CreateSection(VisualTab, "CAMERA STRETCH", false)
-    CreateToggle(StretchSection, "Camera Stretch", false, function(v) ST.On = v end)
-    CreateSlider(StretchSection, "Stretch", 40, 100, 67, " %", function(v) ST.Amount = (tonumber(v) or 67) / 100 end)
-end, function(e) logQuiet("[CUQYPUQY] camera stretch error: " .. tostring(e)) end)
-    end, onBlockError("camera stretch"))
+        local function restorePOV()
+            local original = povState.Original
+            if not original then return end
+            pcall(function()
+                LocalPlayer.CameraMode = original.CameraMode
+                LocalPlayer.CameraMinZoomDistance = original.MinZoom
+                LocalPlayer.CameraMaxZoomDistance = original.MaxZoom
+                LocalPlayer.DevComputerCameraMode = original.DevComputer
+                LocalPlayer.DevTouchCameraMode = original.DevTouch
+            end)
+            povState.Original = nil
+        end
+        local function setPOV(mode)
+            if type(mode) == "table" then mode = mode[1] end
+            if mode ~= "Default" and mode ~= "First Person" and mode ~= "Third Person" then return end
+            povState.Mode = mode
+            if mode == "Default" then
+                restorePOV()
+                return
+            end
+            if not povState.Original then
+                povState.Original = {
+                    CameraMode = LocalPlayer.CameraMode,
+                    MinZoom = LocalPlayer.CameraMinZoomDistance,
+                    MaxZoom = LocalPlayer.CameraMaxZoomDistance,
+                    DevComputer = LocalPlayer.DevComputerCameraMode,
+                    DevTouch = LocalPlayer.DevTouchCameraMode,
+                }
+            end
+            pcall(function()
+                LocalPlayer.CameraMode = Enum.CameraMode.Classic
+                if mode == "First Person" then
+                    LocalPlayer.CameraMode = Enum.CameraMode.LockFirstPerson
+                    LocalPlayer.CameraMinZoomDistance = 0.5
+                    LocalPlayer.CameraMaxZoomDistance = 0.5
+                else
+                    LocalPlayer.CameraMinZoomDistance = 5
+                    LocalPlayer.CameraMaxZoomDistance = math.clamp(povState.Distance, 5, 40)
+                end
+            end)
+        end
+        local function setPOVDistance(value)
+            povState.Distance = math.clamp(tonumber(value) or 14, 5, 40)
+            if povState.Mode == "Third Person" then
+                pcall(function()
+                    LocalPlayer.CameraMinZoomDistance = 5
+                    LocalPlayer.CameraMaxZoomDistance = povState.Distance
+                end)
+            end
+        end
 
-    xpcall(function()
-xpcall(function()
-    local CS = { On = false, Level = 3, Focus = nil }
-    pcall(function() RunService:UnbindFromRenderStep("cuqy_CameraStiffness") end)
+        CreateToggle(VisualCamera, "Custom FOV", false, function(enabled)
+            cameraFovState.CustomEnabled = enabled == true
+        end)
+        CreateSlider(VisualCamera, "FOV", 40, 120, 70, " deg", function(value)
+            cameraFovState.CustomValue = math.clamp(tonumber(value) or 70, 40, 120)
+        end)
+        CUQYPUQYState.CreateDropdown(VisualCamera, "POV Changer", { "Default", "First Person", "Third Person" }, "Default", setPOV)
+        CreateSlider(VisualCamera, "Third Person Distance", 5, 40, 14, " studs", setPOVDistance)
+        CreateToggle(VisualCamera, "Camera Stretch", false, function(value) ST.On = value == true end)
+        CreateSlider(VisualCamera, "Stretch", 40, 100, 67, " %", function(value)
+            ST.Amount = math.clamp((tonumber(value) or 67) / 100, 0.4, 1)
+        end)
+        CreateToggle(VisualCamera, "Camera Stiffness", false, function(value)
+            CS.On = value == true
+            CS.Focus = nil
+        end)
+        CreateSlider(VisualCamera, "Stiffness", 1, 10, 3, "", function(value)
+            CS.Level = math.clamp(tonumber(value) or 3, 1, 10)
+        end)
 
-    local function step(dt)
-        if not CS.On then CS.Focus = nil; return end
-        local cam = workspace.CurrentCamera
-        if not cam or cuqyCameraWriteBlocked(cam) then return end
-        local char = LocalPlayer.Character
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        local root = char and char:FindFirstChild("HumanoidRootPart")
-        if not hum or not root or hum.Health <= 0 then CS.Focus = nil; return end
+        -- POV uses Roblox's normal zoom controls; do not force camera CFrame.
+        pcall(function() RunService:UnbindFromRenderStep("cuqy_CameraControls") end)
+        RunService:BindToRenderStep("cuqy_CameraControls", Enum.RenderPriority.Last.Value + 2, function()
+            local cam = workspace.CurrentCamera
+            if not cam then return end
+            if cameraFovState.LastCamera ~= cam then
+                cameraFovState.LastCamera = cam
+                cameraFovState.LastAppliedFov = nil
+                cameraFovState.ExternalZoomUntil = 0
+            elseif cameraFovState.LastAppliedFov
+                and math.abs(cam.FieldOfView - cameraFovState.LastAppliedFov) > 1.5 then
+                cameraFovState.ExternalZoomUntil = os.clock() + 0.35
+            end
 
-        local focus = root.Position
-        if not CS.Focus or (CS.Focus - focus).Magnitude > 20 then CS.Focus = focus; return end
+            local active = cameraFovState.CustomEnabled or ST.On
+            if not active then
+                if not cuqyCameraWriteBlocked(cam) then
+                    for savedCamera, originalFov in pairs(cameraFovState.OriginalByCamera) do
+                        pcall(function() savedCamera.FieldOfView = originalFov end)
+                        cameraFovState.OriginalByCamera[savedCamera] = nil
+                    end
+                    cameraFovState.LastAppliedFov = nil
+                end
+                return
+            end
+            if cuqyCameraWriteBlocked(cam) or os.clock() < cameraFovState.ExternalZoomUntil then return end
+            if cameraFovState.OriginalByCamera[cam] == nil then
+                cameraFovState.OriginalByCamera[cam] = cam.FieldOfView
+            end
+            local baseFov = cameraFovState.CustomEnabled and cameraFovState.CustomValue or cameraFovState.OriginalByCamera[cam]
+            local targetFov = baseFov
+            if ST.On then
+                local ratio = math.clamp(ST.Amount, 0.4, 1)
+                targetFov = math.deg(2 * math.atan(math.tan(math.rad(targetFov) / 2) / ratio))
+            end
+            targetFov = math.clamp(targetFov, 40, 120)
+            if math.abs(cam.FieldOfView - targetFov) > 0.05 then cam.FieldOfView = targetFov end
+            cameraFovState.LastAppliedFov = targetFov
+        end)
 
-        local tau = 0.04 + (CS.Level ^ 1.6) * 0.03
-        local alpha = 1 - math.exp(-dt / tau)
-        local smooth = CS.Focus:Lerp(focus, alpha)
-        local lag = focus - smooth
-        if lag.Magnitude > 10 then smooth = focus - lag.Unit * 10 end
-        CS.Focus = smooth
-
-        local c = cam.CFrame
-        local offset = c.Position - focus
-        cam.CFrame = CFrame.new(smooth + offset) * (c - c.Position)
-    end
-    RunService:BindToRenderStep("cuqy_CameraStiffness", Enum.RenderPriority.Last.Value, step)
-
-    local CamStiffSection = CreateSection(VisualTab, "CAMERA STIFFNESS", false)
-    CreateToggle(CamStiffSection, "Camera Stiffness", false, function(v)
-        CS.On = v
-        CS.Focus = nil
-    end)
-    CreateSlider(CamStiffSection, "Stiffness", 1, 10, 3, "", function(v) CS.Level = tonumber(v) or 3 end)
-end, function(e) logQuiet("[CUQYPUQY] camera stiffness error: " .. tostring(e)) end)
-    end, onBlockError("camera stiffness"))
+        -- Stiffness remains active, but yields to the game's skillcheck camera and resets its lag state.
+        pcall(function() RunService:UnbindFromRenderStep("cuqy_CameraStiffness") end)
+        local function stepStiffness(dt)
+            if not CS.On then CS.Focus = nil; return end
+            local cam = workspace.CurrentCamera
+            if not cam or cuqyCameraWriteBlocked(cam) then CS.Focus = nil; return end
+            local char = LocalPlayer.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+            if not hum or not root or hum.Health <= 0 then CS.Focus = nil; return end
+            local focus = root.Position
+            if not CS.Focus or (CS.Focus - focus).Magnitude > 20 then CS.Focus = focus; return end
+            local tau = 0.04 + (CS.Level ^ 1.6) * 0.03
+            local alpha = 1 - math.exp(-dt / tau)
+            local smooth = CS.Focus:Lerp(focus, alpha)
+            local lag = focus - smooth
+            if lag.Magnitude > 10 then smooth = focus - lag.Unit * 10 end
+            CS.Focus = smooth
+            local current = cam.CFrame
+            local offset = current.Position - focus
+            cam.CFrame = CFrame.new(smooth + offset) * (current - current.Position)
+        end
+        RunService:BindToRenderStep("cuqy_CameraStiffness", Enum.RenderPriority.Last.Value, stepStiffness)
+    end, onBlockError("camera settings"))
 
     xpcall(function()
 -- Crosshair overlay with compact controls, styled to match CUQYPUQY.
@@ -8408,17 +8478,21 @@ local CUQYPUQY_Visual = { Fullbright = false, NoFog = false,
 CreateSlider(VisualLighting, "Fullbright Brightness", 0, 10, 2, "", function(value)
     CUQYPUQY_Visual.Brightness = math.clamp(tonumber(value) or 2, 0, 10)
 end, 1)
-local originalLighting = {
-    Brightness = Lighting.Brightness, ClockTime = Lighting.ClockTime,
-    FogStart = Lighting.FogStart, FogEnd = Lighting.FogEnd,
-    GlobalShadows = Lighting.GlobalShadows,
-    OutdoorAmbient = Lighting.OutdoorAmbient, Ambient = Lighting.Ambient,
-    ExposureCompensation = Lighting.ExposureCompensation,
-    ColorShift_Top = Lighting.ColorShift_Top, ColorShift_Bottom = Lighting.ColorShift_Bottom,
-    FogColor = Lighting.FogColor,
-    EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale,
-    EnvironmentSpecularScale = Lighting.EnvironmentSpecularScale,
-}
+local originalLighting = {}
+local function captureOriginalLighting()
+    originalLighting = {
+        Brightness = Lighting.Brightness, ClockTime = Lighting.ClockTime,
+        FogStart = Lighting.FogStart, FogEnd = Lighting.FogEnd,
+        GlobalShadows = Lighting.GlobalShadows,
+        OutdoorAmbient = Lighting.OutdoorAmbient, Ambient = Lighting.Ambient,
+        ExposureCompensation = Lighting.ExposureCompensation,
+        ColorShift_Top = Lighting.ColorShift_Top, ColorShift_Bottom = Lighting.ColorShift_Bottom,
+        FogColor = Lighting.FogColor,
+        EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale,
+        EnvironmentSpecularScale = Lighting.EnvironmentSpecularScale,
+    }
+end
+captureOriginalLighting()
 
 CreateToggle(VisualLighting, "Fullbright", false, function(state) CUQYPUQY_Visual.Fullbright = state end)
 
@@ -8622,6 +8696,7 @@ local function CUQYPUQY_VisRestore()
         if obj.Parent then
             pcall(function() for k, v in pairs(o) do obj[k] = v end end)
         end
+        CUQYPUQY_VisOrig[obj] = nil
     end
 end
 local visScan = 0
@@ -8630,16 +8705,20 @@ setConn("CUQYPUQY_VisualLoop", RunService.Heartbeat:Connect(function()
     local active = CUQYPUQY_Visual.Fullbright or CUQYPUQY_Visual.NoFog
     local sig = (CUQYPUQY_Visual.Fullbright and "F" or "-") .. (CUQYPUQY_Visual.NoFog and "G" or "-")
     if sig ~= CUQYPUQY_VisSig then
+        local wasActive = CUQYPUQY_VisSig ~= "" and CUQYPUQY_VisSig ~= "--"
+        if wasActive then CUQYPUQY_VisRestore() end
+        if active then captureOriginalLighting() end
         CUQYPUQY_VisSig = sig
-        CUQYPUQY_VisRestore()
     end
     if not active then return end
 
     if CUQYPUQY_Visual.Fullbright then
-        Lighting.Brightness = math.clamp(tonumber(CUQYPUQY_Visual.Brightness) or 2, 0, 10)
+        Lighting.Brightness = math.clamp(math.max(tonumber(CUQYPUQY_Visual.Brightness) or 2, 2), 2, 10)
         Lighting.ClockTime = 14
-        Lighting.OutdoorAmbient = Color3.fromRGB(128, 128, 128)
-        Lighting.Ambient = Color3.fromRGB(128, 128, 128)
+        Lighting.GlobalShadows = false
+        Lighting.OutdoorAmbient = Color3.fromRGB(200, 200, 200)
+        Lighting.Ambient = Color3.fromRGB(200, 200, 200)
+        Lighting.ExposureCompensation = math.max(originalLighting.ExposureCompensation or 0, 0.5)
     end
     if CUQYPUQY_Visual.NoFog or CUQYPUQY_Visual.Fullbright then
         Lighting.FogStart = 0; Lighting.FogEnd = 100000
@@ -14502,7 +14581,12 @@ Callbacks["Survivor / Auto Parry V2 Enabled"] = function(v) local a=parryApiV2()
 Callbacks["Survivor / Auto Parry V2 Distance"] = function(v) local a=parryApiV2(); if a then a.Range = tonumber(v) or 14 end end
 Callbacks["Survivor / Auto Parry V2 Facing"] = function(v) local a=parryApiV2(); if a then a.FaceSensitivity = tonumber(v) or 10 end end
 Callbacks["Survivor / Auto Parry V2 Aggressive"] = function(v) local a=parryApiV2(); if a then a.AggressiveMode = v == true end end
-Callbacks["Survivor / Auto Parry V2 Range"] = function(v) local a=parryApiV2(); if a then a.CircleVisible = v == true end end
+Callbacks["Survivor / Auto Parry V2 Range"] = function(v)
+    local a = parryApiV2()
+    if a then
+        if a.SetRangeVisible then a.SetRangeVisible(v == true) else a.CircleVisible = v == true end
+    end
+end
 
 -- cuqy controls call the cuqy Ror feature implementations directly.
 Callbacks["Survivor / Enable Silent Aim TOF"] = function(v) if getgenv().CUQYPUQY_TOF then getgenv().CUQYPUQY_TOF.setEnabled(v) end end
