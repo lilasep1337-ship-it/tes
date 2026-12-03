@@ -10,8 +10,10 @@ local LINKS = {
     -- aset yang belum ada di folder executor diunduh dari sini (nama file = ICON_FILE / SHEET_FILE / SOCIAL_FILE di atas)
     AssetBase = "https://raw.githubusercontent.com/lilasep1337-ship-it/tes/main/assets/",
 }
-if getgenv().CUQYHub then pcall(getgenv().CUQYHub.Unload) end
-if getgenv().VDHub then pcall(getgenv().VDHub.Unload) end
+-- Executor-safe global environment. Sebagian executor tidak menyediakan getgenv.
+local GENV = (type(getgenv) == "function" and getgenv()) or _G
+if type(GENV.CUQYHub) == "table" and type(GENV.CUQYHub.Unload) == "function" then pcall(GENV.CUQYHub.Unload) end
+if type(GENV.VDHub) == "table" and type(GENV.VDHub.Unload) == "function" then pcall(GENV.VDHub.Unload) end
 local Players = game:GetService("Players")
 local RS = (function()
     local real = game:GetService("RunService")
@@ -1282,7 +1284,7 @@ local AutoSkillConnection = track(RunService2.RenderStepped:Connect(function()
     if AutoSkill.Active then
         local mode = AutoSkill.Mode
         local CUQYPUQYState
-        pcall(function() CUQYPUQYState = getgenv().CUQYPUQYState end)
+        pcall(function() CUQYPUQYState = GENV.CUQYPUQYState end)
         if AutoSkill.KingScourge
             and type(CUQYPUQYState) == "table"
             and type(CUQYPUQYState.KillerHasPerk) == "function"
@@ -2613,7 +2615,7 @@ local function rebuildChips(list)
         track(b.MouseButton1Click:Connect(function()
             selectedUid = plr.UserId
             chipSig = ""
-            pcall(function() getgenv().CUQYHub.Refresh() end)
+            pcall(function() GENV.CUQYHub.Refresh() end)
         end))
     end
 end
@@ -8605,9 +8607,9 @@ function cleanup()
             if S.originalMouseIcon ~= nil then UIS.MouseIconEnabled = S.originalMouseIcon end
         end
     end)
-    getgenv().CUQYHub = nil
+    GENV.CUQYHub = nil
 end
-getgenv().CUQYHub = {Unload = cleanup, Refresh = refreshDash}
+GENV.CUQYHub = {Unload = cleanup, Refresh = refreshDash}
 end
 loadConfig()
 loading = false
