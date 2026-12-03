@@ -2533,6 +2533,7 @@ local tESP = addTab("ESP", "eye")
 tMisc = addTab("Misc", "sliders")
 sideHeader("General")
 tSet = addTab("Settings", "gear")
+local kB
 do
     local sA, sC, sM = tSurv:Sub("Auto"), tSurv:Sub("Combat"), tSurv:Sub("Gerak")
     tSurv.route = {
@@ -2541,8 +2542,10 @@ do
         ["Movement"] = sM, default = sA,
     }
     local kV, kC, kI = tKill:Sub("Veil"), tKill:Sub("Combat"), tKill:Sub("Info")
+    kB = tKill:Sub("Butcher")
     tKill.route = {
         ["Silent Veil (tombak)"] = kV, ["Veil lock"] = kV, ["Veil kalibrasi (lanjutan)"] = kV,
+        ["Silent Butcher"] = kB, ["Silent Aim Butcher"] = kB,
         ["Killer extras"] = kC,
         ["Prediksi killer berikutnya"] = kI, default = kC,
     }
@@ -5761,6 +5764,148 @@ local function initSilentAim()
     end
 end
 initSilentAim()
+-- ===== Silent Butcher (adaptasi langsung dari vd_mobile) =====
+local function initSilentButcher()
+    local CollectionService = game:GetService("CollectionService")
+    local Teams = game:GetService("Teams")
+    local Butcher = {
+        Enabled = false, Debug = false, Range = 50, Speed = 140,
+        PredMultiplier = 1, Prediction = true, Highlight = true,
+        AimHeightOffset = 0.5, HookOK = false, oldNamecall = nil,
+        highlight = nil, velCache = setmetatable({}, {__mode = "k"}),
+    }
+    S.butcher = Butcher
+    local function chainLog(msg)
+        if Butcher.Debug then warn("[CUQY Butcher] " .. tostring(msg)) end
+    end
+    local function getSmoothVel(hrp)
+        if not hrp then return Vector3.zero end
+        local raw = hrp.AssemblyLinearVelocity or hrp.Velocity or Vector3.zero
+        local flat = Vector3.new(raw.X, 0, raw.Z)
+        if flat.Magnitude > 50 then flat = flat.Unit * 50 end
+        local cache = Butcher.velCache[hrp]
+        if not cache then Butcher.velCache[hrp] = {v = flat} return flat end
+        local lerped = cache.v:Lerp(flat, 0.5)
+        if lerped.Magnitude < 0.5 then lerped = Vector3.zero end
+        cache.v = lerped
+        return lerped
+    end
+    local function canLatch(char)
+        if not char or not char.Parent then return false end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health <= 0 then return false end
+        if char:GetAttribute("Knocked") or char:GetAttribute("IsHooked") or char:GetAttribute("IsCarried") or char:GetAttribute("IsCarrying") or char:GetAttribute("Trapped") then return false end
+        return true
+    end
+    local function isSurvivor(plr)
+        if plr == lp then return false end
+        local team = plr.Team
+        if team then
+            local n = team.Name:lower()
+            for _, word in ipairs({"killer", "murderer", "hunter", "assassin", "slasher", "psycho", "enemy"}) do
+                if n:find(word, 1, true) then return false end
+            end
+            return true
+        end
+        return #Teams:GetTeams() > 0
+    end
+    local function getTarget()
+        local myChar, myRoot = lp.Character, nil
+        myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+        if not myRoot then return nil end
+        local best, bestDist = nil, Butcher.Range
+        local function check(char)
+            if not char or char == myChar or not canLatch(char) then return end
+            local root = char:FindFirstChild("HumanoidRootPart")
+            if not root then return end
+            local d = (root.Position - myRoot.Position).Magnitude
+            if d <= Butcher.Range and d < bestDist then best, bestDist = root, d end
+        end
+        for _, plr in ipairs(Players:GetPlayers()) do if isSurvivor(plr) then check(plr.Character) end end
+        for _, bot in ipairs(CollectionService:GetTagged("SurvivorBot")) do check(bot) end
+        return best
+    end
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "CUQY_ButcherTarget"
+    highlight.FillColor = Color3.fromRGB(255, 255, 255)
+    highlight.OutlineColor = Color3.fromRGB(255, 255, 255)
+    highlight.FillTransparency = 0.6
+    highlight.OutlineTransparency = 0
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Parent = espFolder
+    Butcher.highlight = highlight
+    track(RS.RenderStepped:Connect(function()
+        if not Butcher.Enabled or not Butcher.Highlight then highlight.Adornee = nil return end
+        local target = getTarget()
+        highlight.Adornee = target and target.Parent or nil
+    end))
+    local function tryRedirect(args)
+        local target = getTarget()
+        local head = lp.Character and lp.Character:FindFirstChild("Head")
+        if not target or not head then return false end
+        local origin = head.Position
+        local aimPoint = target.Position + Vector3.new(0, Butcher.AimHeightOffset, 0)
+        if Butcher.Prediction and Butcher.PredMultiplier > 0 then
+            local vel = getSmoothVel(target)
+            local travelTime = math.min((aimPoint - origin).Magnitude / math.max(Butcher.Speed, 1), 0.8)
+            aimPoint = aimPoint + vel * travelTime * Butcher.PredMultiplier
+        end
+        local dirVec = aimPoint - origin
+        if dirVec.Magnitude < 0.001 then return false end
+        local dir = dirVec.Unit
+        if typeof(args[1]) == "Vector3" then args[1] = dir return true end
+        if type(args[3]) == "table" then
+            if typeof(args[3].Origin) == "Vector3" then args[3].Origin = origin end
+            if typeof(args[3].Direction) == "Vector3" then args[3].Direction = dir return true end
+        end
+        return false
+    end
+    local function install()
+        if Butcher.HookOK then return true end
+        if type(hookmetamethod) ~= "function" or type(getnamecallmethod) ~= "function" then return false end
+        local wrap = newcclosure or function(f) return f end
+        local oldNamecall
+        oldNamecall = hookmetamethod(game, "__namecall", wrap(function(self, ...)
+            local method = getnamecallmethod()
+            if method == "FireServer" and typeof(self) == "Instance" and self:IsA("RemoteEvent") and self.Name == "ChainThrow" and Butcher.Enabled then
+                local args = table.pack(...)
+                local ok, changed = pcall(tryRedirect, args)
+                if ok and changed then
+                    if setnamecallmethod then setnamecallmethod(method) end
+                    return oldNamecall(self, table.unpack(args, 1, args.n))
+                end
+            end
+            if setnamecallmethod then setnamecallmethod(method) end
+            return oldNamecall(self, ...)
+        end))
+        Butcher.oldNamecall, Butcher.HookOK = oldNamecall, true
+        return true
+    end
+    local function setEnabled(value)
+        Butcher.Enabled = value == true
+        if Butcher.Enabled then pcall(install) end
+        if not Butcher.Enabled then highlight.Adornee = nil end
+        chainLog(Butcher.Enabled and "Enabled" or "Disabled")
+    end
+    Butcher.setEnabled = setEnabled
+    local butcherCard = kB and kB:Group("Silent Butcher", 1)
+    if butcherCard then
+        butcherCard:Toggle("BUTCHER_On", "Enable Silent Aim Butcher", false, setEnabled)
+        butcherCard:Toggle("BUTCHER_Pred", "Prediction", Butcher.Prediction, function(v) Butcher.Prediction = v == true end)
+        butcherCard:Slider("BUTCHER_Mult", "Prediction Multiplier", 0, 3, 1, 0.1, function(v) Butcher.PredMultiplier = math.clamp(tonumber(v) or 1, 0, 3) end, "x")
+        butcherCard:Slider("BUTCHER_Range", "Target Range", 10, 200, 50, 5, function(v) Butcher.Range = math.clamp(tonumber(v) or 50, 10, 200) end, "m")
+        butcherCard:Slider("BUTCHER_Speed", "Projectile Speed", 50, 300, 140, 5, function(v) Butcher.Speed = math.clamp(tonumber(v) or 140, 50, 300) end, "")
+        butcherCard:Toggle("BUTCHER_Highlight", "Target Highlight", true, function(v) Butcher.Highlight = v == true if not Butcher.Highlight then highlight.Adornee = nil end end)
+        butcherCard:Slider("BUTCHER_Height", "Aim Height Offset", -2, 3, 0.5, 0.1, function(v) Butcher.AimHeightOffset = math.clamp(tonumber(v) or 0.5, -2, 3) end, "m")
+    end
+    task.spawn(function() pcall(install) end)
+    S.butcherRestore = function()
+        Butcher.Enabled = false
+        highlight.Adornee = nil
+        pcall(function() highlight:Destroy() end)
+    end
+end
+initSilentButcher()
 xpcall(function()
     -- ===== Fast Vault (diadaptasi dari HANX) =====
     -- Hook SurvivorAnimationsController: _onVaultAnimation (Fast Vault) dan _validateFastVault (Perfect Vault).
@@ -8696,6 +8841,7 @@ function cleanup()
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
     scUnbind()
     pcall(function() if S.saRestore then S.saRestore() end end)
+    pcall(function() if S.butcherRestore then S.butcherRestore() end end)
     pcall(function() if S.svRestore then S.svRestore() end end)
     pcall(function() if S.fvRestore then S.fvRestore() end end)
     pcall(function() if S.keRestore then S.keRestore() end end)
