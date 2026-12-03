@@ -753,18 +753,23 @@ local function addKeybind(parent, label, default, key)
     stroke(button, Color3.new(1, 1, 1), 1.4, 0)
     button.MouseButton1Click:Connect(function()
         listening = true
+        ConfigCore.CapturingKeybind = true
         button.Text = "..."
     end)
     local conn = UserInputService.InputBegan:Connect(function(input)
         if not listening then return end
         if input.UserInputType == Enum.UserInputType.Keyboard then
             listening = false
+            ConfigCore.CapturingKeybind = false
             current = input.KeyCode == Enum.KeyCode.Escape and "None" or input.KeyCode.Name
             button.Text = current
             invokeCallback(key or label, current)
         end
     end)
-    row.Destroying:Connect(function() conn:Disconnect() end)
+    row.Destroying:Connect(function()
+        conn:Disconnect()
+        if listening then ConfigCore.CapturingKeybind = false end
+    end)
     local function setKey(value, silent)
         current = tostring(value == nil and "None" or value)
         button.Text = current
@@ -7677,6 +7682,10 @@ xpcall(function()
         local s = addSpec(handle, { type = "dropdown", name = name, options = options, default = default })
         if callback then Callbacks[s.key] = callback end
     end
+    CUQYPUQYState.CreateKeybind = function(handle, name, default, callback)
+        local s = addSpec(handle, { type = "keybind", name = name, default = default or "None" })
+        if callback then Callbacks[s.key] = callback end
+    end
 
     -- Flip a registered toggle from code (floating button / hotkey): updates the live UI row, config value and callback.
     local function MainSetToggle(name, value)
@@ -7879,6 +7888,8 @@ xpcall(function()
                 addColorPicker(sec, s.name, cur, s.key)
             elseif s.type == "text" then
                 addTextBox(sec, s.name, s.placeholder, s.key)
+            elseif s.type == "keybind" then
+                addKeybind(sec, s.name, cur or s.default or "None", s.key)
             elseif s.type == "button" then
                 addActionButton(sec, s.name, s.key)
             end
@@ -7901,7 +7912,10 @@ xpcall(function()
     xpcall(function()
     -- Moonwalk (V1 logic only; toggle is simply named "Moonwalk").
     local MoonwalkSection = CreateSection("Main", "MOONWALK", false)
-    local MW = { On = false, Spam = 35, Intensity = 30, Float = nil }
+    local MW = {
+        On = false, Spam = 35, Intensity = 30, Float = nil,
+        Keybind = tostring(ConfigCore.takePending("Main / Moonwalk Keybind", "B") or "B"),
+    }
 
     setConn("cuqy_Moonwalk", RunService.RenderStepped:Connect(function()
         if not MW.On then return end
@@ -7946,11 +7960,16 @@ xpcall(function()
     end
 
     setConn("cuqy_MoonwalkKey", UserInputService.InputBegan:Connect(function(input, gp)
-        if gp then return end
-        if input.KeyCode == Enum.KeyCode.B then toggleMoonwalk() end
+        if gp or ConfigCore.CapturingKeybind or not UserInputService.KeyboardEnabled or UserInputService.TouchEnabled then return end
+        if MW.Keybind ~= "None" and input.KeyCode.Name == MW.Keybind then toggleMoonwalk() end
     end))
 
     CreateToggle(MoonwalkSection, "Moonwalk", false, setMoonwalk)
+    if UserInputService.KeyboardEnabled and not UserInputService.TouchEnabled then
+        CUQYPUQYState.CreateKeybind(MoonwalkSection, "Moonwalk Keybind", "B", function(value)
+            MW.Keybind = tostring(value or "None")
+        end)
+    end
     CreateToggle(MoonwalkSection, "Show Floating Button", false, setFloat)
     CreateSlider(MoonwalkSection, "Spam Speed", 1, 50, 35, "", function(v) MW.Spam = tonumber(v) or 35 end)
     CreateSlider(MoonwalkSection, "Intensity", 1, 60, 30, "", function(v) MW.Intensity = tonumber(v) or 30 end)
@@ -8079,7 +8098,50 @@ end
             LastAppliedFov = nil,
             ExternalZoomUntil = 0,
         }
-        local povState = { Mode = "Default", Distance = 14, Original = nil }
+        local povState = {
+            Enabled = false,
+            Distance = math.clamp(tonumber(LocalPlayer.CameraMaxZoomDistance) or 14, 5, 128),
+            OriginalMaxZoom = nil,
+        }
+
+        local function restorePOV()
+            if povState.OriginalMaxZoom == nil then return end
+            pcall(function() LocalPlayer.CameraMaxZoomDistance = povState.OriginalMaxZoom end)
+            povState.OriginalMaxZoom = nil
+        end
+        local function setPOV(enabled)
+            povState.Enabled = enabled == true
+            if not povState.Enabled then
+                restorePOV()
+                return
+            end
+            if povState.OriginalMaxZoom == nil then
+                povState.OriginalMaxZoom = LocalPlayer.CameraMaxZoomDistance
+            end
+            -- Change only the allowed zoom range; never force the camera position or mode.
+            pcall(function()
+                LocalPlayer.CameraMaxZoomDistance = math.max(LocalPlayer.CameraMinZoomDistance, povState.Distance)
+            end)
+        end
+        local function setPOVDistance(value)
+            povState.Distance = math.clamp(tonumber(value) or 14, 5, 128)
+            if povState.Enabled then
+                pcall(function()
+                    LocalPlayer.CameraMaxZoomDistance = math.max(LocalPlayer.CameraMinZoomDistance, povState.Distance)
+                end)
+            end
+        end
+
+        local cameraRightMouseHeld = false
+        setConn("cuqy_CameraRightMouseDown", UserInputService.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton2 then cameraRightMouseHeld = true end
+        end))
+        setConn("cuqy_CameraRightMouseUp", UserInputService.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton2 then cameraRightMouseHeld = false end
+        end))
+        setConn("cuqy_CameraFocusReleased", UserInputService.WindowFocusReleased:Connect(function()
+            cameraRightMouseHeld = false
+        end))
 
         local function skillCheckVisible()
             for _, guiName in ipairs({ "SkillCheckPromptGui", "SkillCheckPromptGui-con" }) do
@@ -8091,62 +8153,11 @@ end
         end
         local function cuqyCameraWriteBlocked(cam)
             if not cam or cam.CameraType == Enum.CameraType.Scriptable then return true end
-            if UserInputService:GetFocusedTextBox() or skillCheckVisible() then return true end
+            if UserInputService:GetFocusedTextBox() or skillCheckVisible() or cameraRightMouseHeld then return true end
             local ok, held = pcall(function()
                 return UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
             end)
             return ok and held == true
-        end
-
-        local function restorePOV()
-            local original = povState.Original
-            if not original then return end
-            pcall(function()
-                LocalPlayer.CameraMode = original.CameraMode
-                LocalPlayer.CameraMinZoomDistance = original.MinZoom
-                LocalPlayer.CameraMaxZoomDistance = original.MaxZoom
-                LocalPlayer.DevComputerCameraMode = original.DevComputer
-                LocalPlayer.DevTouchCameraMode = original.DevTouch
-            end)
-            povState.Original = nil
-        end
-        local function setPOV(mode)
-            if type(mode) == "table" then mode = mode[1] end
-            if mode ~= "Default" and mode ~= "First Person" and mode ~= "Third Person" then return end
-            povState.Mode = mode
-            if mode == "Default" then
-                restorePOV()
-                return
-            end
-            if not povState.Original then
-                povState.Original = {
-                    CameraMode = LocalPlayer.CameraMode,
-                    MinZoom = LocalPlayer.CameraMinZoomDistance,
-                    MaxZoom = LocalPlayer.CameraMaxZoomDistance,
-                    DevComputer = LocalPlayer.DevComputerCameraMode,
-                    DevTouch = LocalPlayer.DevTouchCameraMode,
-                }
-            end
-            pcall(function()
-                LocalPlayer.CameraMode = Enum.CameraMode.Classic
-                if mode == "First Person" then
-                    LocalPlayer.CameraMode = Enum.CameraMode.LockFirstPerson
-                    LocalPlayer.CameraMinZoomDistance = 0.5
-                    LocalPlayer.CameraMaxZoomDistance = 0.5
-                else
-                    LocalPlayer.CameraMinZoomDistance = 5
-                    LocalPlayer.CameraMaxZoomDistance = math.clamp(povState.Distance, 5, 40)
-                end
-            end)
-        end
-        local function setPOVDistance(value)
-            povState.Distance = math.clamp(tonumber(value) or 14, 5, 40)
-            if povState.Mode == "Third Person" then
-                pcall(function()
-                    LocalPlayer.CameraMinZoomDistance = 5
-                    LocalPlayer.CameraMaxZoomDistance = povState.Distance
-                end)
-            end
         end
 
         CreateToggle(VisualCamera, "Custom FOV", false, function(enabled)
@@ -8155,8 +8166,9 @@ end
         CreateSlider(VisualCamera, "FOV", 40, 120, 70, " deg", function(value)
             cameraFovState.CustomValue = math.clamp(tonumber(value) or 70, 40, 120)
         end)
-        CUQYPUQYState.CreateDropdown(VisualCamera, "POV Changer", { "Default", "First Person", "Third Person" }, "Default", setPOV)
-        CreateSlider(VisualCamera, "Third Person Distance", 5, 40, 14, " studs", setPOVDistance)
+        CreateToggle(VisualCamera, "POV Changer", false, setPOV)
+        CreateSlider(VisualCamera, "POV Distance", 5, 128,
+            math.clamp(tonumber(LocalPlayer.CameraMaxZoomDistance) or 14, 5, 128), " studs", setPOVDistance)
         CreateToggle(VisualCamera, "Camera Stretch", false, function(value) ST.On = value == true end)
         CreateSlider(VisualCamera, "Stretch", 40, 100, 67, " %", function(value)
             ST.Amount = math.clamp((tonumber(value) or 67) / 100, 0.4, 1)
