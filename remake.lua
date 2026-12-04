@@ -2492,7 +2492,7 @@ function Card:Label(txt)
     l.LayoutOrder = self:nextOrder()
     return l
 end
-local KEYBIND_LABELS = {AutoParry = "Auto Parry", SilentAim = "Silent Aim", Moonwalk = "Moonwalk"}
+local KEYBIND_LABELS = {AutoParry = "Auto Parry", SilentAim = "Silent Aim TOF", Moonwalk = "Moonwalk"}
 local function keybindDisplay(name)
     return tostring((S.keybinds and S.keybinds[name]) or "None")
 end
@@ -2538,7 +2538,7 @@ do
     local sA, sC, sM = tSurv:Sub("Auto"), tSurv:Sub("Combat"), tSurv:Sub("Gerak")
     tSurv.route = {
         ["Auto skill check"] = sA, ["Auto Play (survivor)"] = sA,
-        ["Auto parry (Dagger)"] = sC, ["Silent aim (Twist of Fate)"] = sC, ["Pistol kalibrasi (lanjutan)"] = sC,
+        ["Auto parry (Dagger)"] = sC, ["Silent Aim TOF"] = sC, ["Pistol kalibrasi (lanjutan)"] = sC,
         ["Movement"] = sM, default = sA,
     }
     local kV, kC, kI = tKill:Sub("Veil"), tKill:Sub("Combat"), tKill:Sub("Info")
@@ -3976,9 +3976,9 @@ do local function parryInit()
         S.parry.on = v
         S.parry.circle = v
         notify("Auto Parry", v and "ON — Auto Parry ON" or "OFF — Auto Parry OFF")
-        if v and S.sa and S.sa.on and Reg.SA_On then
-            Reg.SA_On.set(false)
-            notify("Auto parry", "Silent aim dimatiin (item beda)")
+        if v and Reg.TOF_On and Reg.TOF_On.get() then
+            Reg.TOF_On.set(false)
+            notify("Auto parry", "Silent aim TOF dimatiin (item beda)")
         end
     end)
     addPCKeybind(cPar, "AutoParry")
@@ -4001,6 +4001,91 @@ do local function parryInit()
     cPar:Toggle("PAR_Circle", "Garis zona parry", true, function(v) S.parry.circle = (v == true and S.parry.on == true) end,
         {id = "PAR_CircleCol", default = S.parry.color, cb = function(c) S.parry.color = c end})
     local stLbl = cPar:Label("Status: OFF")
+-- Silent Aim TOF menu: source feature controls in Survivor > Combat.
+do
+    local cSA = tSurv:Group("Silent Aim TOF", 1)
+    if UIS.KeyboardEnabled and not UIS.TouchEnabled then
+        addPCKeybind(cSA, "SilentAim")
+    end
+
+    local tofCustomGui, tofCustomButton
+    local function toggleTOFCustomButton()
+        if not tofCustomGui or not tofCustomGui.Parent then
+            tofCustomGui = Instance.new("ScreenGui")
+            tofCustomGui.Name = "CUQY_TOF_CustomButton"
+            tofCustomGui.ResetOnSpawn = false
+            tofCustomGui.IgnoreGuiInset = true
+            tofCustomGui.DisplayOrder = 1001
+            attach(tofCustomGui)
+
+            tofCustomButton = Instance.new("TextButton")
+            tofCustomButton.Name = "SilentAimTOF"
+            tofCustomButton.Size = UDim2.fromOffset(132, 40)
+            tofCustomButton.AnchorPoint = Vector2.new(0.5, 0.5)
+            tofCustomButton.Position = UDim2.new(0.82, 0, 0.72, 0)
+            tofCustomButton.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+            tofCustomButton.BackgroundTransparency = 0.1
+            tofCustomButton.BorderSizePixel = 0
+            tofCustomButton.Text = "SILENT AIM TOF"
+            tofCustomButton.TextColor3 = Color3.fromRGB(245, 245, 248)
+            tofCustomButton.TextSize = 12
+            tofCustomButton.Font = Enum.Font.GothamBold
+            tofCustomButton.Parent = tofCustomGui
+            Instance.new("UICorner", tofCustomButton).CornerRadius = UDim.new(0, 9)
+            track(tofCustomButton.Activated:Connect(function()
+                local control = Reg.TOF_On
+                if control then control.set(not control.get()) end
+            end))
+        end
+        tofCustomGui.Enabled = not tofCustomGui.Enabled
+    end
+
+    cSA:Toggle("TOF_On", "Enable Silent Aim TOF", false, function(v)
+        local api = GENV.CUQYPUQY_TOF
+        if api then api.setEnabled(v) end
+    end)
+    cSA:Button("Custom", toggleTOFCustomButton)
+    cSA:Toggle("TOF_SmartPredict", "Smart Predict", true, function(v)
+        local api = GENV.CUQYPUQY_TOF
+        if api then api.setSmartPredict(v) end
+    end)
+    cSA:Toggle("TOF_Predict", "Predict Move", false, function(v)
+        local api = GENV.CUQYPUQY_TOF
+        if api then api.setPredict(v) end
+    end)
+    cSA:Toggle("TOF_ZigZag", "ZigZag Predict", false, function(v)
+        local api = GENV.CUQYPUQY_TOF
+        if api then api.setZigZag(v) end
+    end)
+    cSA:Toggle("TOF_Laser", "Show Aim Laser", true, function(v)
+        local api = GENV.CUQYPUQY_TOF
+        if api then api.setShowLaser(v) end
+    end)
+    cSA:Slider("TOF_FOV", "FOV Range", 10, 360, 360, 10, function(v)
+        local api = GENV.CUQYPUQY_TOF
+        if api then api.setFOV(v) end
+    end, "°")
+    cSA:Slider("TOF_LeadScale", "Lead Scale", 30, 300, 100, 5, function(v)
+        local api = GENV.CUQYPUQY_TOF
+        if api then api.setLeadScale(v) end
+    end, "%")
+    cSA:Toggle("TOF_DBDStun", "DBD Stun Pistol", false, function(v)
+        local api = GENV.CUQYPUQY_DBDStunPistol
+        if api then api.SetEnabled(v == true) end
+    end)
+
+    S.tofRestore = function()
+        local api = GENV.CUQYPUQY_TOF
+        if api then
+            pcall(api.setEnabled, false)
+            if api.State and api.State.SilentObj then pcall(function() api.State.SilentObj:Destroy() end) end
+        end
+        local stun = GENV.CUQYPUQY_DBDStunPistol
+        if stun and stun.SetEnabled then pcall(stun.SetEnabled, false) end
+        if tofCustomGui then pcall(function() tofCustomGui:Destroy() end) end
+    end
+end
+
     local cParX = tSurv:Group("Auto parry - lanjutan", 2)
     cParX:Toggle("PAR_Match", "Killer Matchup", true, function(v) S.parry.match = v end)
     cParX:Toggle("PAR_Bait", "Anti rege bait", true, function(v) S.parry.baitCheck = v end)
@@ -5288,482 +5373,1304 @@ do local function parryInit()
         end
     end))
 end parryInit() end
--- Pisahkan scope Silent Aim dari scope utama. Executor tertentu memiliki batas 200 register lokal.
-local function initSilentAim()
-    -- Silent aim Twist of Fate: ganti aimDirection milik game (modul), tanpa hook remote
-    S.sa = {on = false, radius = 150, maxDist = 150, maxAngle = 180, flat = false, predict = true, circle = true, calls = 0, angleMode = true, fovAngle = 120, part = "Auto", tracer = true, thick = 2, speed = 800, drop = 0, aimMode = "Pas aiming", lastCall = 0}
-    local cSA = tSurv:Group("Silent aim (Twist of Fate)", 1)
-    local saLbl = cSA:Label("Status: OFF")
-    addPCKeybind(cSA, "SilentAim")
-    local pendingTxt
-    local function saSay(t) pendingTxt = t end
-    -- GUI cuma disentuh dari thread ini (thread game ga punya izin)
-    track(RS.Heartbeat:Connect(function()
-        if pendingTxt then saLbl.Text = pendingTxt pendingTxt = nil end
-    end))
+do
+-- Outer locals expected by vd_mobile.lua's auxiliary DBD alert block.
+local LocalPlayer = Players.LocalPlayer
+local RunService = game:GetService("RunService")
+-- cuqy Ror Silent Aim TOF implementation (source block, UI removed).
+do
+-- Pistol X Predict source integrated as CUQYPUQY's complete Silent Aim TOF implementation.
+local Players          = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService       = game:GetService("RunService")
 
-    local saGui = Instance.new("ScreenGui")
-    saGui.Name = "CUQYSAFov"
-    saGui.ResetOnSpawn = false
-    saGui.IgnoreGuiInset = true
-    saGui.DisplayOrder = 999
-    attach(saGui)
-    track({Disconnect = function() pcall(function() saGui:Destroy() end) end})
-    local ring = Instance.new("Frame")
-    ring.AnchorPoint = Vector2.new(0.5, 0.5)
-    ring.Position = UDim2.new(0.5, 0, 0.5, 0)
-    ring.BackgroundTransparency = 1
-    ring.Active = false
-    pcall(function() ring.Interactable = false end)
-    ring.Visible = false
-    ring.Parent = saGui
-    Instance.new("UICorner", ring).CornerRadius = UDim.new(1, 0)
-    local saStroke = Instance.new("UIStroke", ring)
-    saStroke.Color = Color3.new(1, 1, 1)
-    saStroke.Thickness = 1.5
-    saStroke.Transparency = 0.25
-    local function updRing()
-        ring.Size = UDim2.fromOffset(S.sa.radius * 2, S.sa.radius * 2)
-        ring.Visible = S.sa.on and S.sa.circle and not S.sa.angleMode
-    end
+local LP        = Players.LocalPlayer
+local unloaded  = false
+local connections = {}
+local function track(conn)
+    table.insert(connections, conn)
+    return conn
+end
 
-    cSA:Toggle("SA_On", "Silent aim", false, function(v)
-        S.sa.on = v
-        if v and S.parry and S.parry.on and Reg.PAR_On then
-            Reg.PAR_On.set(false)
-            notify("Silent aim", "Auto parry dimatiin (item beda)")
-        end
-        saSay(v and "ON, nunggu tembakan" or "Status: OFF")
-        updRing()
-    end)
-    cSA:Slider("SA_Radius", "Ukuran lingkaran (px)", 40, 400, 150, 10, function(v) S.sa.radius = v updRing() end)
-    cSA:Toggle("SA_Circle", "Tampilkan lingkaran FOV", true, function(v) S.sa.circle = v updRing() end)
-    cSA:Slider("SA_Dist", "Jarak max killer", 20, 300, 150, 10, function(v) S.sa.maxDist = v end, "m")
-    cSA:Dropdown("SA_Area", "Area bidik", {"Sudut kamera", "Lingkaran layar"}, "Sudut kamera", function(v) S.sa.angleMode = v == "Sudut kamera" updRing() end)
-    cSA:Slider("SA_Angle", "Sudut bidik (derajat)", 20, 360, 120, 10, function(v) S.sa.fovAngle = v end)
-    cSA:Dropdown("SA_Part", "Bagian bidik", {"Auto", "Badan", "Kepala", "Lengan kanan (lama)"}, "Auto", function(v) S.sa.part = v end)
-    cSA:Toggle("SA_Tracer", "Garis tracer ke killer", true, function(v) S.sa.tracer = v end)
-    cSA:Slider("SA_TracerW", "Tebal garis tracer", 1, 6, 2, 1, function(v) S.sa.thick = v end)
-    local aimLbl, startAimLearn -- grup "Pistol kalibrasi" dihapus (rekam tombol aim, speed, gravitasi): aimLbl tetap nil, startAimLearn tetap kepake internal
-    cSA:Dropdown("SA_TracerMode", "Tracer muncul", {"Pas aiming", "Selalu"}, "Pas aiming", function(v) S.sa.aimMode = v end)
-
-    local function dot3(a, b) return a.X * b.X + a.Y * b.Y + a.Z * b.Z end
-    local saRay = RaycastParams.new()
-    saRay.FilterType = Enum.RaycastFilterType.Exclude
-    -- true kalau ga ada tembok/objek (bukan karakter) di antara origin dan pos
-    local function rayClear(origin, pos)
-        local ex = {}
-        for _, p in ipairs(Players:GetPlayers()) do
-            if p.Character then ex[#ex + 1] = p.Character end
-        end
-        saRay.FilterDescendantsInstances = ex
-        local ok, r = pcall(function() return workspace:Raycast(origin, pos - origin, saRay) end)
-        return not (ok and r ~= nil)
-    end
-    local PART_SETS = {
-        badan  = {"HumanoidRootPart", "UpperTorso", "Torso"},
-        kepala = {"Head"},
-        lengan = {"Right Arm", "RightUpperArm", "RightLowerArm", "RightHand"}, -- R6 / R15
-    }
-    local function firstPart(char, names)
-        for _, n in ipairs(names) do
-            local a = char:FindFirstChild(n)
-            if a and a:IsA("BasePart") then return a end
-        end
-    end
-    -- return part, nama bagian. Auto = badan -> kepala -> lengan, ambil yang pertama ga ketutup dari moncong (kalau semua ketutup: badan)
-    local function aimPart(char, hrp, origin)
-        local mode = S.sa.part
-        if mode == "Badan" then return firstPart(char, PART_SETS.badan) or hrp, "badan" end
-        if mode == "Kepala" then return firstPart(char, PART_SETS.kepala) or hrp, "kepala" end
-        if mode == "Lengan kanan (lama)" then return firstPart(char, PART_SETS.lengan) or hrp, "lengan" end
-        for _, key in ipairs({"badan", "kepala", "lengan"}) do
-            local pt = firstPart(char, PART_SETS[key])
-            if pt and (not origin or rayClear(origin, pt.Position)) then return pt, key end
-        end
-        return firstPart(char, PART_SETS.badan) or hrp, "badan"
-    end
-    local function muzzleInst()
-        local ch = lp.Character
-        local tof = ch and ch:FindFirstChild("Twist of Fate")
-        local arm = tof and tof:FindFirstChild("Right Arm")
-        local gun
-        if arm then
-            for _, c in ipairs(arm:GetChildren()) do
-                if c:IsA("Model") then gun = c break end
+local function getTOFGunPart(ch)
+    local tool = ch and ch:FindFirstChild("Twist of Fate", true)
+    if not tool then return nil end
+    local rightArm = tool:FindFirstChild("Right Arm", true)
+    if rightArm then
+        for _, name in ipairs({ "gun", "EmperorGun" }) do
+            local gun = rightArm:FindFirstChild(name)
+            if gun then
+                if gun:IsA("BasePart") then return gun end
+                local part = gun:FindFirstChildWhichIsA("BasePart", true)
+                if part then return part end
             end
         end
-        gun = gun or (ch and ch:FindFirstChild("gun", true))
-        if not gun then return nil end
-        for _, n in ipairs({"SmokePart", "barrel"}) do
-            local p = gun:FindFirstChild(n, true)
-            if p and p:IsA("BasePart") then return p end
+    end
+    if tool:IsA("BasePart") then return tool end
+    return tool:FindFirstChildWhichIsA("BasePart", true)
+end
+
+local function getTOFLaserOrigin(ch)
+    local gunPart = getTOFGunPart(ch)
+    return gunPart and gunPart.Position or nil
+end
+
+local State = {}
+
+-- ============================================================
+-- MOTION (legacy predictor, dipakai kalau SmartPredict = false)
+-- ============================================================
+State.Motion = {}
+do
+    local M   = State.Motion
+    local exp = math.exp
+    function M.Regress(list, tn, window, tau)
+        if not list then return nil end
+        local sw, sdt, sdt2, n = 0, 0, 0, 0
+        local sp, sdtp = Vector3.zero, Vector3.zero
+        for i = #list, 1, -1 do
+            local e = list[i]
+            local dt = e.t - tn
+            if dt < -window then break end
+            local w = exp(dt / tau)
+            sw   = sw   + w
+            sdt  = sdt  + w * dt
+            sdt2 = sdt2 + w * dt * dt
+            sp   = sp   + e.p * w
+            sdtp = sdtp + e.p * (w * dt)
+            n    = n + 1
         end
-        return gun
+        if n < 3 then return nil end
+        local denom = sw * sdt2 - sdt * sdt
+        if denom < 1e-9 then return nil end
+        local slope = (sdtp * sw - sp * sdt) / denom
+        local c     = (sp - slope * sdt) / sw
+        return slope, c, n
     end
-    local function instPos(i)
-        if not i then return nil end
-        if i:IsA("BasePart") then return i.Position end
-        local ok, pos = pcall(function() return i:GetPivot().Position end)
-        return ok and pos or nil
+    function M.Estimate(list)
+        if not list or #list < 4 then return nil end
+        local tn = list[#list].t
+        local vS = M.Regress(list, tn, 0.14, 0.07)
+        local vL = M.Regress(list, tn, 0.40, 0.2)
+        if not vS and not vL then return nil end
+        if not vS then return vL, Vector3.zero, false end
+        if not vL then return vS, Vector3.zero, false end
+        local fs, fl = Vector3.new(vS.X, 0, vS.Z), Vector3.new(vL.X, 0, vL.Z)
+        local reversal = fl.Magnitude > 2 and fs.Magnitude > 2 and fs:Dot(fl) < 0
+        local vel = reversal and vS or (vS * 0.7 + vL * 0.3)
+        local acc = (vS - vL) / 0.12
+        if acc.Magnitude > 50 then acc = acc.Unit * 50 end
+        return vel, acc, reversal
     end
-    local function muzzlePos() return instPos(muzzleInst()) end
-    -- arah tembak buat kecepatan `speed` + gravitasi G (stud/dtk^2), sudut rendah. G = 0 -> lurus.
-    -- return arah, waktu terbang, reach (false = kejauhan, dipakai sudut jangkauan maksimal)
-    local function ballistic(origin, pos, speed, G)
-        local d = pos - origin
-        local dh = Vector3.new(d.X, 0, d.Z)
-        local D = dh.Magnitude
-        if G < 1e-3 or D < 0.01 then
-            if d.Magnitude < 0.01 then return nil end
-            return d.Unit, math.max(0.04, d.Magnitude / speed), true
-        end
-        local v2 = speed * speed
-        local disc = v2 * v2 - G * (G * D * D + 2 * d.Y * v2)
-        local th = math.atan((v2 - math.sqrt(math.max(disc, 0))) / (G * D))
-        local dir = (dh / D) * math.cos(th) + Vector3.new(0, math.sin(th), 0)
-        return dir, math.max(0.04, D / (speed * math.cos(th))), disc >= 0
+end
+
+-- ============================================================
+-- HIGHLIGHT MARK
+-- ============================================================
+do
+    local marks = {}
+    local function setNameColor(char, color)
+        pcall(function()
+            local bb  = char and char:FindFirstChild("PE_Text")
+            local box = bb and bb:FindFirstChild("Box")
+            local row = box and box:FindFirstChild("NameRow")
+            local lbl = row and row:FindFirstChild("NameText")
+            if lbl and lbl:IsA("TextLabel") then lbl.TextColor3 = color end
+        end)
     end
-    S.ballistic = ballistic
-    -- Motion tracker: simpan velocity tersaring dan akselerasi perubahan arah setiap frame.
-    -- Ini membuat prediksi tetap mengikuti killer yang zigzag, bukan hanya membaca velocity saat menembak.
-    local saMotion = setmetatable({}, {__mode = "k"})
-    local function sampleSAMotion()
-        local now = os.clock()
-        for _, k in ipairs(getKillers()) do
-            local char, hrp = k.char, k.hrp
-            if char and hrp and hrp.Parent then
-                local raw = hrp.AssemblyLinearVelocity or Vector3.zero
-                local old = saMotion[char]
-                if old then
-                    local dt = math.clamp(now - old.t, 0.008, 0.12)
-                    local filtered = old.v:Lerp(raw, math.clamp(dt * 14, 0, 1))
-                    local rawAcc = (filtered - old.v) / dt
-                    local accel = old.a:Lerp(rawAcc, math.clamp(dt * 10, 0, 1))
-                    saMotion[char] = {p = hrp.Position, v = filtered, a = accel, t = now}
-                else
-                    saMotion[char] = {p = hrp.Position, v = raw, a = Vector3.zero, t = now}
+    local function clear(key)
+        local m = marks[key]
+        if not m then return end
+        marks[key] = nil
+        if m.highlight then pcall(function() m.highlight:Destroy() end) end
+        if m.char then
+            local stillMarked, activeColor = false, nil
+            for _, other in pairs(marks) do
+                if other.char == m.char then
+                    stillMarked = true
+                    activeColor = other.color
+                    break
                 end
             end
+            if stillMarked then
+                setNameColor(m.char, activeColor or Color3.fromRGB(255, 40, 40))
+            else
+                setNameColor(m.char, Color3.fromRGB(240, 240, 248))
+            end
         end
     end
-    track(RS.Heartbeat:Connect(function()
-        if running and S.sa.on then pcall(sampleSAMotion) end
-    end))
+    State.ClearMark = clear
+    State.SetMark = function(key, char, color)
+        if not char or not char.Parent then return clear(key) end
+        local m = marks[key]
+        if m and m.char == char and m.highlight and m.highlight.Parent == char then
+            m.highlight.FillColor         = color
+            m.highlight.OutlineColor      = Color3.new(1, 1, 1)
+            m.highlight.FillTransparency  = 0
+            m.highlight.OutlineTransparency = 0
+            m.color = color
+            setNameColor(char, color)
+            return
+        end
+        clear(key)
+        local hl = Instance.new("Highlight")
+        hl.Name    = "CUQYPUQY_TargetHighlight_" .. tostring(key)
+        hl.Adornee = char
+        hl.FillColor    = color
+        hl.OutlineColor = Color3.new(1, 1, 1)
+        hl.FillTransparency    = 0
+        hl.OutlineTransparency = 0
+        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        hl.Parent    = char
+        setNameColor(char, color)
+        marks[key] = { char = char, highlight = hl, color = color }
+    end
+end
 
-    local function leadPoint(part, origin)
-        local hrp = part.Parent and part.Parent:FindFirstChild("HumanoidRootPart")
-        local pos = part.Position
-        if not hrp then return pos end
-        local rec = saMotion[part.Parent]
-        local v = (rec and rec.v) or hrp.AssemblyLinearVelocity or Vector3.zero
-        local a = (rec and rec.a) or Vector3.zero
-        -- GetNetworkPing umumnya RTT; hanya sebagian kecil yang dipakai agar tidak over-lead.
-        local ping = 0
-        pcall(function() ping = math.clamp(tonumber(lp:GetNetworkPing()) or 0, 0, 0.35) * 0.25 end)
-        local speed = math.max(1, tonumber(S.sa.speed) or 800)
-        local t = math.clamp((pos - origin).Magnitude / speed + ping, 0.025, 0.35)
-        local predicted = pos
-        for _ = 1, 4 do
-            local accelTerm = a * (0.5 * t * t)
-            if accelTerm.Magnitude > 10 then accelTerm = accelTerm.Unit * 10 end
-            predicted = pos + v * t + accelTerm
-            t = math.clamp((predicted - origin).Magnitude / speed + ping, 0.025, 0.35)
+-- ============================================================
+-- AIM HOLD (FireServer sniffer)
+-- ============================================================
+State.AimHold = { held = false, ok = false, tried = false }
+do
+    local AH  = State.AimHold
+    local old
+    AH.Install = function()
+        if AH.tried then return end
+        AH.tried = true
+        if type(hookmetamethod) ~= "function" or type(getnamecallmethod) ~= "function" then return end
+        local wrapf = newcclosure or function(f) return f end
+        local ok = pcall(function()
+            old = hookmetamethod(game, "__namecall", wrapf(function(self, ...)
+                local method = getnamecallmethod()
+                if setnamecallmethod then setnamecallmethod(method) end
+                if not unloaded and method == "FireServer" and typeof(self) == "Instance"
+                   and self.Name == "AimHold" and self.ClassName == "RemoteEvent" then
+                    local v = select(2, ...)
+                    if type(v) == "boolean" then AH.held = v end
+                end
+                if setnamecallmethod then setnamecallmethod(method) end
+                return old(self, ...)
+            end))
+        end)
+        AH.ok = ok and old ~= nil
+    end
+end
+
+-- ============================================================
+-- TOF SETTINGS
+-- ============================================================
+State.TOFSilent = {
+    Enabled    = false,
+    FOV        = 360,
+    Predict    = false,
+    ZigZag     = false,
+    LeadScale  = 100,
+    ShowCircle = false,
+    ShowLaser  = true,
+    -- ===== SMART PREDICT =====
+    SmartPredict = true,   -- master: pakai sistem baru (fallback ke lama kalau false)
+    UseSnap      = true,   -- pakai snapshot server (NetRemote) untuk velocity akurat
+    UseTravel    = true,   -- belajar waktu terbang peluru otomatis
+    WallCheck    = true,   -- clamp lead kalau ketemu dinding
+    Windup       = 0.05,   -- jeda dasar sebelum learning aktif
+    LineSmooth   = 70,     -- 0 = mentah, 100 = halus (garis preview saja)
+}
+
+-- ============================================================
+-- SMART PREDICTION MODULE
+-- ============================================================
+State.SmartPredict = (function()
+    local T  = State.TOFSilent
+    local SP = {}
+
+    -- VD = Value Data: nilai yang dipelajari otomatis dari tembakan asli
+    local VD = {
+        TOF_HitGainN    = 1,     -- gain lead jarak dekat
+        TOF_HitGainM    = 1,     -- gain lead jarak sedang
+        TOF_HitGainF    = 1,     -- gain lead jarak jauh
+        TOF_TravelK     = 0.5,   -- faktor waktu terbang
+        TOF_BulletSpeed = 800,   -- kecepatan peluru (auto-update dari server)
+        TOF_DelayAuto   = nil,   -- delay tembak terpelajari (nil = belum)
+    }
+    SP.VD = VD
+
+    local Track   = setmetatable({}, { __mode = "k" })
+    local SnapBuf = {}
+    local Shot    = nil
+    local LastPred, LastReal = nil, nil
+    local RawMode = false
+    local LastVel, LastMult, LastBase, LastVB = nil, 1, 0, 800
+
+    function SP.Ping()
+        local p = 0.08
+        pcall(function() p = math.clamp(LP:GetNetworkPing(), 0, 0.35) end)
+        return p
+    end
+
+    function SP.Delay()
+        if tonumber(VD.TOF_DelayAuto) then
+            return math.clamp(VD.TOF_DelayAuto, 0.05, 1.5)
         end
-        return predicted
+        return (tonumber(T.Windup) or 0.05) + SP.Ping() * 0.8
     end
-    -- true kalau part masuk area bidik; angka kedua = jarak ke tengah (px atau derajat), dipakai buat milih yang paling dekat
-    local function inAimPoint(cam, point, c)
-        if S.sa.angleMode then
-            local dir = point - cam.CFrame.Position
-            if dir.Magnitude < 0.1 then return true, 0 end
-            local a = math.deg(math.acos(math.clamp(dot3(cam.CFrame.LookVector, dir.Unit), -1, 1)))
-            return a <= S.sa.fovAngle / 2, a
+
+    local function Band(d) return d < 15 and "N" or (d < 35 and "M" or "F") end
+    SP.Band = Band
+
+    function SP.ArcDisp(vel, omega, Tm)
+        local N, dt = 6, Tm / 6
+        local rot = CFrame.Angles(0, omega * dt, 0)
+        local pos, dir = Vector3.zero, vel
+        for _ = 1, N do
+            pos = pos + dir * dt
+            dir = rot:VectorToWorldSpace(dir)
         end
-        local v, on = cam:WorldToViewportPoint(point)
-        if not (on and v.Z > 0) then return false end
-        local d = (Vector2.new(v.X, v.Y) - c).Magnitude
-        return d <= S.sa.radius, d
+        return pos
     end
-    local function inAim(cam, part, c)
-        return inAimPoint(cam, part.Position, c)
+
+    function SP.ConfEff(S)
+        if math.abs(S.omega or 0) > 0.35 then return math.max(S.conf, 0.6) end
+        return S.conf
     end
-    -- killer asli: Team "Killer" / atribut IsKiller, Role (sama kayak yang dipakai game).
-    -- getKillers() itu nebak longgar dari nama atribut apa aja, makanya survivor kadang ikut kebaca killer.
-    -- Deteksi longgar cuma jadi cadangan kalau yang ketat ga nemu siapa-siapa.
-    local function isKillerStrict(p)
-        if p.Team then
-            local t = p.Team.Name:lower()
-            if t:find("survivor", 1, true) then return false end
-            if t:find("killer", 1, true) or t:find("slasher", 1, true) then return true end
+
+    -- ---------- VisualizeBullet hook: belajar delay & gain ----------
+    local hooked = setmetatable({}, { __mode = "k" })
+    local function HookBullet(r)
+        if hooked[r] then return end
+        hooked[r] = true
+        r.OnClientEvent:Connect(function(origin, endp, spd)
+            local sh = Shot
+            if not sh or sh.used or typeof(origin) ~= "Vector3" or typeof(endp) ~= "Vector3" then return end
+            local dt = os.clock() - sh.t
+            if dt < 0.05 or dt > 1.6 then return end
+            local ch  = LP.Character
+            local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+            if not hrp or (origin - hrp.Position).Magnitude > 15 then return end
+            sh.used = true
+            if type(spd) == "number" and spd > 5 then VD.TOF_BulletSpeed = spd end
+            local cur = tonumber(VD.TOF_DelayAuto)
+            VD.TOF_DelayAuto = cur and (cur + (dt - cur) * 0.3) or dt
+            if sh.real and sh.aim and sh.tc and sh.vel then
+                task.delay(0.1, function()
+                    local root = sh.tc:FindFirstChild("HumanoidRootPart") or sh.tc:FindFirstChild("Torso")
+                    if not (root and root.Parent) then return end
+                    local real, aim = sh.real, sh.aim
+                    local L  = Vector3.new(aim.X - real.X, 0, aim.Z - real.Z)
+                    local D  = Vector3.new(root.Position.X - real.X, 0, root.Position.Z - real.Z)
+                    local vh = Vector3.new(sh.vel.X, 0, sh.vel.Z)
+                    if L.Magnitude <= 2 or vh.Magnitude <= 2 or D.Magnitude < 0.5 then return end
+                    if D:Dot(vh) <= 0 or D.Unit:Dot(vh.Unit) < 0.6 then return end
+                    local vb = sh.vb or 200
+                    local travel = (sh.d or 0) / vb
+                    if T.UseTravel and travel >= 0.1 then
+                        local tTrue = D:Dot(vh) / vh:Dot(vh)
+                        local tUsed = tTrue / math.max(sh.mult or 1, 0.2)
+                        local kTrue = (tUsed - (sh.base or 0)) / travel
+                        local k = tonumber(VD.TOF_TravelK) or 0.5
+                        VD.TOF_TravelK = math.clamp(k + (math.clamp(kTrue, 0, 2.5) - k) * 0.25, 0, 2.5)
+                    else
+                        local ratio = math.clamp(D:Dot(L) / L:Dot(L), 0, 2.5)
+                        local key = "TOF_HitGain" .. (sh.band or "M")
+                        local g = tonumber(VD[key]) or 1
+                        VD[key] = math.clamp(g + (g * ratio - g) * 0.3, 0.3, 2)
+                    end
+                end)
+            end
+        end)
+    end
+
+    task.spawn(function()
+        local rs = game:GetService("ReplicatedStorage")
+        local function try(d)
+            if d.Name == "VisualizeBullet"
+               and (d:IsA("RemoteEvent") or d.ClassName == "UnreliableRemoteEvent") then
+                pcall(HookBullet, d)
+            end
         end
-        local ch = p.Character
-        if ch and (ch:GetAttribute("IsKiller") == true or ch:GetAttribute("Role") == "Killer") then return true end
-        return p:GetAttribute("IsKiller") == true or p:GetAttribute("Role") == "Killer"
-    end
-    local function strictKillers()
-        local list = {}
-        for _, p in ipairs(Players:GetPlayers()) do
-            local kc = p.Character
-            local kh = kc and kc:FindFirstChild("HumanoidRootPart")
-            if kh and isKillerStrict(p) then list[#list + 1] = {char = kc, hrp = kh} end
-        end
-        if #list > 0 then return list end
-        return getKillers()
-    end
-    S.strictKillers = strictKillers
-    -- killer harus ada di area bidik (sudut kamera atau lingkaran layar); yang paling dekat tengah dipilih
-    -- return part, {key, clear} atau nil, alasan
-    local function pickTarget(origin)
-        local cam = workspace.CurrentCamera
-        local myCh = lp.Character
-        local myHrp = myCh and myCh:FindFirstChild("HumanoidRootPart")
-        if not (cam and myHrp) then return nil, "kamera/karakter ga ada" end
-        origin = origin or myHrp.Position
-        local c = cam.ViewportSize / 2
-        local best, bestD, bestKey, bestProbe, any = nil, nil, nil, nil, false
-        for _, k in ipairs(strictKillers()) do
-            if k.char ~= myCh then
-                any = true
-                local part, key = aimPart(k.char, k.hrp, origin)
-                local probe = (S.sa.predict and leadPoint(part, origin)) or part.Position
-                if (probe - myHrp.Position).Magnitude <= S.sa.maxDist then
-                    local ok, d = inAimPoint(cam, probe, c)
-                    if ok and (not bestD or d < bestD) then
-                        best, bestD, bestKey, bestProbe = part, d, key, probe
+        for _, d in ipairs(rs:GetDescendants()) do try(d) end
+        rs.DescendantAdded:Connect(try)
+    end)
+
+    -- ---------- NetRemote snapshot (posisi server ~30Hz) ----------
+    task.spawn(function()
+        local rs = game:GetService("ReplicatedStorage")
+        local r = rs:WaitForChild("Remotes", 15)
+        r = r and r:WaitForChild("Mechanics", 15)
+        r = r and r:WaitForChild("NetRemote", 15)
+        if not r then return end
+        r.OnClientEvent:Connect(function(pkt)
+            if not (T.SmartPredict and T.UseSnap) then return end
+            if type(pkt) ~= "table" or pkt.kind ~= "Snapshot" then return end
+            local dd = pkt.data
+            if type(dd) ~= "table" or type(dd.players) ~= "table" or type(dd.t) ~= "number" then return end
+            local nowc = os.clock()
+            for _, pe in pairs(dd.players) do
+                if type(pe) == "table" and typeof(pe.pos) == "Vector3" and type(pe.id) == "number" then
+                    local e = SnapBuf[pe.id]
+                    if not e then e = { s = {} }; SnapBuf[pe.id] = e end
+                    local sb = e.s
+                    local last = sb[#sb]
+                    if not last or dd.t > last.ts then
+                        if last and (pe.pos - last.pos).Magnitude / math.max(dd.t - last.ts, 0.001) > 250 then
+                            e.s = {}; sb = e.s
+                        end
+                        sb[#sb + 1] = { ts = dd.t, pos = pe.pos, tl = nowc }
+                        while #sb > 24 do table.remove(sb, 1) end
                     end
                 end
             end
-        end
-        if not best then return nil, any and "killer di luar area bidik/jarak" or "killer ga kedeteksi" end
-        return best, {key = bestKey, clear = rayClear(origin, bestProbe or best.Position), targetPos = bestProbe or best.Position}
-    end
-    local function computeDir()
-        local origin = muzzlePos()
-        if not origin then
-            local h = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
-            origin = h and h.Position
-        end
-        if not origin then return nil, nil, "asal arah ga ketemu" end
-        local part, info = pickTarget(origin)
-        if not part then return nil, nil, info end
-        local d
-        if S.sa.drop > 0 and not S.sa.flat then
-            -- peluru melengkung: sudut dihitung dari kecepatan + gravitasi, target diprediksi di titik jatuh (gerak horizontal aja)
-            local hrp = part.Parent and part.Parent:FindFirstChild("HumanoidRootPart")
-            local v = (S.sa.predict and hrp) and hrp.AssemblyLinearVelocity or Vector3.zero
-            v = Vector3.new(v.X, 0, v.Z)
-            local speed, G = S.sa.speed, workspace.Gravity * S.sa.drop
-            local t = (part.Position - origin).Magnitude / speed
-            local dir
-            for _ = 1, 4 do
-                dir, t = ballistic(origin, part.Position + v * t, speed, G)
-                if not dir then return nil, nil, "arah ga kehitung" end
+        end)
+    end)
+
+    function SP.GetSnap(char)
+        local pl = char and Players:GetPlayerFromCharacter(char)
+        local e  = pl and SnapBuf[pl.UserId]
+        if not e then return nil end
+        local sb, n = e.s, #(e.s)
+        if n < 3 then return nil end
+        local last = sb[n]
+        if os.clock() - last.tl > 0.4 then return nil end
+        local function seg(t0, t1)
+            local a, b
+            for i = 1, n do
+                local x   = sb[i]
+                local age = last.ts - x.ts
+                if age >= t0 and age <= t1 then
+                    if not a then a = x end
+                    b = x
+                end
             end
-            d = dir
-        else
-            local tp = info.targetPos or part.Position
-            d = tp - origin
-            if S.sa.flat then d = Vector3.new(d.X, 0, d.Z) end
+            if a and b and b.ts - a.ts >= 0.07 then
+                local v = (b.pos - a.pos) / (b.ts - a.ts)
+                return Vector3.new(v.X, 0, v.Z), v.Y
+            end
         end
-        if d.Magnitude < 0.01 then return nil, nil, "arah nol" end
-        local nm = part.Parent and part.Parent.Name or "?"
-        return d.Unit, nm .. " [" .. info.key .. (info.clear and ", ga ketutup" or ", ketutup") .. "]", nil
+        local w0, vy = seg(0, 0.15)
+        if not w0 then return nil end
+        local vNow = seg(0, 0.1)
+        local vs = vNow or w0
+        if vs.Magnitude < 1 then vs = Vector3.zero end
+        local w1, w2 = seg(0.15, 0.3), seg(0.3, 0.45)
+        local conf, omega = 1, 0
+        local function turn(a, b)
+            if not (a and b) or a.Magnitude < 2 or b.Magnitude < 2 then return nil end
+            local phi = math.atan2(a.Z, a.X) - math.atan2(b.Z, b.X)
+            if phi > math.pi then phi = phi - 2*math.pi elseif phi < -math.pi then phi = phi + 2*math.pi end
+            return phi
+        end
+        local flips = 0
+        if w0 and w1 and w0.Magnitude > 2 and w1.Magnitude > 2 and w0.Unit:Dot(w1.Unit) < 0.2 then flips = flips + 1 end
+        if w1 and w2 and w1.Magnitude > 2 and w2.Magnitude > 2 and w1.Unit:Dot(w2.Unit) < 0.2 then flips = flips + 1 end
+        if flips >= 2 then
+            local net = seg(0, 0.45)
+            vs = net or Vector3.zero
+            if vs.Magnitude < 1.5 then vs = Vector3.zero end
+            return { pos = last.pos, tl = last.tl, vel = vs, vy = vy or 0, conf = 0.6, omega = 0 }
+        end
+        local p1, p2 = turn(w1, w0), turn(w2, w1)
+        if p1 and p2 and math.abs(p1) > 0.08 and math.abs(p2) > 0.08 then
+            if p1 * p2 > 0 then
+                omega = math.clamp((p1 + p2) / 2 / 0.15, -8, 8)
+            else
+                conf = 0.5
+            end
+        end
+        return { pos = last.pos, tl = last.tl, vel = vs, vy = vy or 0, conf = conf, omega = omega }
     end
 
-    -- ===== deteksi lagi aiming (buat tracer): tombol aim direkam sekali, terus dilacak ditahan/lepas =====
-    local AFILE = BASE .. "pistolaim.txt"
-    local aimLearn, aimLearning, aimDown = nil, false, {}
-    if isfile and readfile then
-        local okF, has = pcall(isfile, AFILE)
-        if okF and has then
-            local okR, t = pcall(readfile, AFILE)
-            if okR and type(t) == "string" and t ~= "" then aimLearn = t end
+    function SP.SampleVel(char)
+        local root = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso"))
+        if not (root and root:IsA("BasePart")) then return end
+        local S = Track[char]
+        if not S then
+            S = { s = {}, pend = {}, mAuto = 1, conf = 1, omega = 0,
+                  vShort = Vector3.zero, lead = Vector3.zero, leadT = 0, lastPend = 0 }
+            Track[char] = S
+        end
+        local now, pos = os.clock(), root.Position
+        local s = S.s
+        local last = s[#s]
+        if last then
+            if now - last.t < 0.004 then return end
+            if (pos - last.pos).Magnitude / (now - last.t) > 200 then
+                S.s = {}; S.pend = {}; S.lead = Vector3.zero; s = S.s
+            end
+        end
+        s[#s + 1] = { t = now, pos = pos }
+        while #s > 2 and now - s[1].t > 0.45 do table.remove(s, 1) end
+
+        local function seg(t0, t1)
+            local a, b
+            for i = 1, #s do
+                local e = s[i]
+                if e.t >= now - t1 and e.t <= now - t0 then
+                    if not a then a = e end
+                    b = e
+                end
+            end
+            if a and b and b.t - a.t >= 0.04 then
+                local v = (b.pos - a.pos) / (b.t - a.t)
+                return Vector3.new(v.X, 0, v.Z), v.Y
+            end
+        end
+        local vs, vy = seg(0, 0.15)
+        vs = vs or Vector3.zero
+        S.vy = vy or 0
+        if vs.Magnitude < 1 then vs = Vector3.zero end
+        local vl = seg(0.15, 0.4)
+        local conf = 1
+        if vl and vs.Magnitude > 1 and vl.Magnitude > 1 then
+            conf = math.clamp(vs.Unit:Dot(vl.Unit), 0.25, 1)
+        end
+        S.vShort, S.conf = vs, conf
+        if vl and vs.Magnitude > 2 and vl.Magnitude > 2 then
+            local phi = math.atan2(vl.Z, vl.X) - math.atan2(vs.Z, vs.X)
+            if phi > math.pi then phi = phi - 2*math.pi elseif phi < -math.pi then phi = phi + 2*math.pi end
+            S.omega = S.omega * 0.5 + math.clamp(phi / 0.2, -8, 8) * 0.5
+        else
+            S.omega = S.omega * 0.8
+        end
+
+        S.vIn, S.stopping, S.air = nil, false, false
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if hum then
+            local md  = hum.MoveDirection
+            local mdh = Vector3.new(md.X, 0, md.Z)
+            if mdh.Magnitude > 0.1 then
+                if not S.hadInput then S.inT0 = now; S.holdT0 = now end
+                local dirNow = mdh.Unit
+                if S.inDir and S.inDir:Dot(dirNow) < 0.9 then S.inT0 = now end
+                S.inDir = dirNow
+                S.hadInput = true
+                local wsNow = hum.WalkSpeed
+                if wsNow > 0 and (now - (S.holdT0 or now)) > 0.15 and vs.Magnitude < 0.3 * wsNow then
+                    if not S.blocked then S.blocked = true; S.blockDir = dirNow end
+                elseif wsNow > 0 and vs.Magnitude >= 0.5 * wsNow then
+                    S.blocked = false
+                end
+                if vs.Magnitude > 2 then S.mdWorks = true end
+                if vs.Magnitude > 2 then
+                    S.vIn = mdh.Unit * vs.Magnitude
+                elseif hum.WalkSpeed > 0 then
+                    S.vIn = mdh.Unit * hum.WalkSpeed * 0.6
+                end
+            else
+                S.hadInput = false
+                S.blocked, S.inDir = false, nil
+                if S.mdWorks then S.stopping = true end
+            end
+            local okf, fm = pcall(function() return hum.FloorMaterial end)
+            S.air = okf and fm == Enum.Material.Air
+        end
+
+        -- SMART: bandingkan prediksi vs posisi nyata → belajar multiplier
+        local pend = S.pend
+        if T.SmartPredict then
+            if vs.Magnitude > 2 and conf > 0.7 and now - S.lastPend > 0.06 and #pend < 24 then
+                local tau = SP.Delay()
+                S.lastPend = now
+                pend[#pend + 1] = { due = now + tau, base = pos, vl = vs * tau }
+            end
+            local i = 1
+            while i <= #pend do
+                local pd = pend[i]
+                if now >= pd.due then
+                    local disp = pos - pd.base
+                    disp = Vector3.new(disp.X, 0, disp.Z)
+                    local den = pd.vl:Dot(pd.vl)
+                    if den > 1 then
+                        local m = math.clamp(disp:Dot(pd.vl) / den, 0, 2.5)
+                        S.mAuto = S.mAuto + (m - S.mAuto) * 0.12
+                    end
+                    table.remove(pend, i)
+                else
+                    i = i + 1
+                end
+            end
+        elseif #pend > 0 then
+            S.pend = {}
         end
     end
-    if aimLearn and aimLbl then aimLbl.Text = "Tombol aim: " .. aimLearn end
-    local function aimPressed(id)
-        if aimLearning then
-            aimLearning = false
-            aimLearn = id
-            if writefile then pcall(writefile, AFILE, id) end
-            notify("Silent aim", "Tombol aim direkam: " .. id)
-            if aimLbl then aimLbl.Text = "Tombol aim: " .. id end
-            return
+
+    -- Inti prediksi. Return aimPos (Vector3) atau nil (target diam / dekat).
+    function SP.Compute(t, tc, op, d)
+        LastReal, LastPred = nil, nil
+        if not (T.SmartPredict and tc) then return nil end
+
+        SP.SampleVel(tc)
+        local S = Track[tc]
+        if not S then return nil end
+
+        local SN   = T.UseSnap and SP.GetSnap(tc) or nil
+        local hrpR = tc:FindFirstChild("HumanoidRootPart")
+        if SN and (not hrpR or (SN.pos - hrpR.Position).Magnitude > 50) then SN = nil end
+        if SN then
+            S.vShort, S.vy, S.omega, S.conf = SN.vel, SN.vy, SN.omega, SN.conf
         end
-        aimDown[id] = true
-    end
-    S.onBtn = function(id, down)
-        if down then aimPressed(id) else aimDown[id] = nil end
-    end
-    local function uisId(i)
-        local t = i.UserInputType
-        if t == Enum.UserInputType.Keyboard or t == Enum.UserInputType.Gamepad1 then return "uis:" .. i.KeyCode.Name end
-        if t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.MouseButton2 or t == Enum.UserInputType.MouseButton3 then return "uis:" .. t.Name end
-        return nil
-    end
-    track(UIS.InputBegan:Connect(function(i) local id = uisId(i) if id then aimPressed(id) end end))
-    track(UIS.InputEnded:Connect(function(i) local id = uisId(i) if id then aimDown[id] = nil end end))
-    startAimLearn = function()
-        aimLearning = true
-        notify("Silent aim", "Sekarang tekan tombol aim pistol sekali")
-        if aimLbl then aimLbl.Text = "Tombol aim: nunggu kamu nekan..." end
-    end
-    S.aimForget = function()
-        aimLearn, aimLearning = nil, false
-        if delfile then pcall(delfile, AFILE) end
-        if aimLbl then aimLbl.Text = "Tombol aim: belum direkam (tracer pakai tebakan)" end
-    end
-    -- belum direkam: tebak dari atribut karakter yang namanya ada "aim" (true), atau aimDirection baru aja dipanggil game
-    local aimAttrT, aimAttrV = 0, false
-    local function isAiming()
-        if S.sa.aimMode == "Selalu" then return true end
-        local ah = S.aimHold
-        if ah then
-            local ch = lp.Character
-            return ah.on and ch ~= nil and ch:FindFirstChild("Twist of Fate") ~= nil
+
+        local vel  = S.vShort or Vector3.zero
+        local nowc = os.clock()
+        if S.vIn then
+            local startingUp = S.inT0 and (nowc - S.inT0) < 0.25
+            local exiting = S.blocked and S.blockDir and S.vIn.Magnitude > 0.1
+                and S.vIn.Unit:Dot(S.blockDir) < 0.85
+            if exiting then
+                vel = S.vIn.Unit * math.max(vel.Magnitude, S.vIn.Magnitude * 0.8)
+            elseif startingUp or vel.Magnitude >= 0.5 * S.vIn.Magnitude then
+                vel = vel:Lerp(S.vIn, startingUp and 0.6 or 0.5)
+            end
+        elseif S.stopping then
+            vel = vel * 0.3
         end
-        if aimLearn then return aimDown[aimLearn] == true end
-        local now = os.clock()
-        if now - aimAttrT > 0.15 then
-            aimAttrT, aimAttrV = now, false
-            -- HP: tombol Survivor-mob.Controls.Gui-mob.cancelaim (hidden normal) muncul pas lagi aim. Dari scan tombol HP; belum dikonfirmasi pas megang TOF
-            pcall(function()
-                local g = pg:FindFirstChild("Survivor-mob")
-                local gm = g and g:FindFirstChild("Controls")
-                gm = gm and gm:FindFirstChild("Gui-mob")
-                local ca = gm and gm:FindFirstChild("cancelaim")
-                if g and g.Enabled and gm.Visible and ca and ca.Visible then aimAttrV = true end
+
+        local vy = S.vy or 0
+        if not (vel.Magnitude > 1 or (S.air and math.abs(vy) > 1)) then
+            S.lead  = Vector3.zero
+            S.leadT = nowc
+            return nil
+        end
+
+        -- dekat: tidak perlu lead
+        if d < 5 then
+            S.lead  = Vector3.zero
+            S.leadT = nowc
+            return nil
+        end
+
+        local tp = t.Position
+        local mult = math.clamp(
+            math.clamp(S.mAuto, 0.2, 1.8) * SP.ConfEff(S)
+                * (tonumber(VD["TOF_HitGain" .. SP.Band(d)]) or 1),
+            0.3, 1.6
+        )
+
+        local base = SP.Delay()
+        local vb   = math.max(tonumber(VD.TOF_BulletSpeed) or 800, 50)
+        local kT   = T.UseTravel and math.clamp(tonumber(VD.TOF_TravelK) or 0.5, 0, 2.5) or 0
+        local om   = S.omega or 0
+        local ex, snapOff, realBase = 0, Vector3.zero, tp
+        if SN then
+            ex = math.clamp(os.clock() - SN.tl, 0, 0.15)
+            local off = hrpR and (tp - hrpR.Position) or Vector3.zero
+            realBase = SN.pos + off
+            snapOff  = realBase - tp
+        end
+
+        local function leadFor(dl0)
+            local dl = dl0 + ex
+            local ld = vel * dl * mult
+            if vel.Magnitude > 2 and math.abs(om) > 0.35 then
+                local lim = math.rad(100) / math.max(dl, 0.05)
+                local omE = math.clamp(om * 0.7, -lim, lim)
+                ld = SP.ArcDisp(vel, omE, dl) * mult
+            end
+            local cap = math.clamp(math.max(d * 0.6, vel.Magnitude * dl * mult * 1.2), 3, 120)
+            if ld.Magnitude > cap then ld = ld.Unit * cap end
+            return ld
+        end
+
+        local delay = base + kT * d / vb
+        local lead  = leadFor(delay)
+        if kT > 0 then
+            for _ = 1, 2 do
+                delay = base + kT * (tp + lead - op).Magnitude / vb
+                lead  = leadFor(delay)
+            end
+        end
+
+        -- prediksi vertikal (lompat / jatuh)
+        local dy = 0
+        if S.air then
+            dy = vy * delay - 0.5 * workspace.Gravity * delay * delay
+            local okr, hit = pcall(function()
+                local rp2 = RaycastParams.new()
+                rp2.FilterType = Enum.RaycastFilterType.Exclude
+                rp2.FilterDescendantsInstances = { tc, LP.Character }
+                return workspace:Raycast(tp, Vector3.new(0, -300, 0), rp2)
             end)
-            local ch = lp.Character
-            if ch then
-                for k, v in pairs(ch:GetAttributes()) do
-                    if v == true and k:lower():find("aim", 1, true) then aimAttrV = true break end
+            if okr and hit then dy = math.max(dy, -((tp.Y - hit.Position.Y) - 1)) end
+            dy = math.clamp(dy, -40, 25)
+        end
+
+        -- clamp di dinding (target tidak bisa menembus)
+        if T.WallCheck then
+            local lh = Vector3.new(lead.X, 0, lead.Z)
+            if lh.Magnitude > 1.5 then
+                local okw, wh = pcall(function()
+                    local rp3 = RaycastParams.new()
+                    rp3.FilterType = Enum.RaycastFilterType.Exclude
+                    rp3.RespectCanCollide = true
+                    local ex2 = { tc, LP.Character }
+                    for _, pl2 in ipairs(Players:GetPlayers()) do
+                        if pl2.Character then ex2[#ex2 + 1] = pl2.Character end
+                    end
+                    rp3.FilterDescendantsInstances = ex2
+                    return workspace:Raycast(realBase, lh, rp3)
+                end)
+                if okw and wh then
+                    local wd = math.max((wh.Position - realBase).Magnitude - 1.2, 0)
+                    lead = lh.Unit * math.min(wd, lh.Magnitude) + Vector3.new(0, lead.Y, 0)
                 end
             end
         end
-        if aimAttrV then return true end
-        return now - (S.sa.lastCall or 0) < 0.35
+
+        lead = lead + snapOff
+        lead = Vector3.new(lead.X, dy + snapOff.Y, lead.Z)
+        LastReal = realBase
+        LastVel, LastMult, LastBase, LastVB = vel, mult, base, vb
+
+        -- smoothing untuk garis preview
+        local dt = math.clamp(nowc - S.leadT, 0, 0.2)
+        S.leadT = nowc
+        local sm   = math.clamp((tonumber(T.LineSmooth) or 70) / 100, 0, 1)
+        local rate = 80 * (1 - sm) + 8 * sm
+        S.lead = S.lead:Lerp(lead, math.clamp(dt * rate, 0.05, 1))
+        local aimPos = tp + (RawMode and lead or S.lead)
+
+        LastPred = {
+            tc = tc, real = LastReal or tp, aim = aimPos, band = SP.Band(d),
+            vel = LastVel, mult = LastMult, base = LastBase, d = d, vb = LastVB,
+        }
+        return aimPos
     end
 
-    -- Tracer: garis dari moncong pistol ke killer. Ijo = ga ketutup (siap tembak), merah = ketutup tembok/objek.
-    -- Muncul cuma kalau killer ada di area bidik + jarak (aturan yang sama kayak silent aim).
-    local tracer = Instance.new("Frame")
-    tracer.AnchorPoint = Vector2.new(0.5, 0.5)
-    tracer.BorderSizePixel = 0
-    tracer.BackgroundTransparency = 0.15
-    tracer.Active = false
-    pcall(function() tracer.Interactable = false end)
-    tracer.Visible = false
-    tracer.Parent = saGui
-    local COL_OK, COL_BLOCK = Color3.fromRGB(0, 255, 80), Color3.fromRGB(255, 50, 50)
-    local trPart, trPos, trClear, trSrc, trT = nil, nil, false, nil, 0
-    track(RS.RenderStepped:Connect(function(dt)
-        local cam = workspace.CurrentCamera
-        if not (running and S.sa.on and S.sa.tracer and cam and S.awake("tof") and isAiming()) then
-            if tracer.Visible then tracer.Visible = false end
-            return
+    function SP.RecordShot()
+        local lp = LastPred
+        if not lp then return end
+        Shot = {
+            t = os.clock(), tc = lp.tc, real = lp.real, aim = lp.aim, band = lp.band,
+            vel = lp.vel, mult = lp.mult, base = lp.base, d = lp.d, vb = lp.vb, used = false,
+        }
+    end
+
+    function SP.SetRawMode(v) RawMode = v == true end
+    SP.Track = Track
+
+    -- sampling kontinu (biar history siap walau belum aiming)
+    track(RunService.Heartbeat:Connect(function()
+        if unloaded or not T.SmartPredict then return end
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP and p.Character then SP.SampleVel(p.Character) end
         end
-        trT = trT + dt
-        if trT >= 0.05 then -- pilih target + raycast 20x/dtk, gambar garis tiap frame
-            trT = 0
-            trSrc = muzzleInst()
-            local origin = instPos(trSrc)
-            if not origin then
-                local h = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
-                origin = h and h.Position
-            end
-            trPart, trPos = nil, nil
-            if origin then
-                local ok, part, info = pcall(pickTarget, origin)
-                if ok and part and info then trPart, trPos, trClear = part, info.targetPos or part.Position, info.clear end
-            end
-        end
-        if not (trPart and trPart.Parent) then tracer.Visible = false return end
-        local ev = cam:WorldToViewportPoint(trPos or trPart.Position)
-        if ev.Z <= 0 then tracer.Visible = false return end
-        local a
-        if trSrc and trSrc.Parent then
-            local sp = instPos(trSrc)
-            if sp then
-                local sv = cam:WorldToViewportPoint(sp)
-                if sv.Z > 0 then a = Vector2.new(sv.X, sv.Y) end
-            end
-        end
-        a = a or Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y)
-        local b = Vector2.new(ev.X, ev.Y)
-        local d = b - a
-        local len = d.Magnitude
-        if len < 2 then tracer.Visible = false return end
-        tracer.Position = UDim2.fromOffset((a.X + b.X) / 2, (a.Y + b.Y) / 2)
-        tracer.Size = UDim2.fromOffset(len, S.sa.thick)
-        tracer.Rotation = math.deg(math.atan2(d.Y, d.X))
-        tracer.BackgroundColor3 = trClear and COL_OK or COL_BLOCK
-        tracer.Visible = true
     end))
 
-    -- pasang ke modul pistol; dicoba terus tiap 2 detik (modul baru ada setelah masuk match / ronde ganti)
-    local patched = {}
-    local function makeWrapper(orig)
-        return function(...)
-            S.sa.calls = S.sa.calls + 1
-            S.sa.lastCall = os.clock()
-            if not (running and S.sa.on and S.awake("tof")) then return orig(...) end
-            local r = table.pack(orig(...))
-            local okC, d, who, why = pcall(computeDir)
-            local o = r[1]
-            if okC and d and typeof(o) == "Vector3" and o.Magnitude > 0.01 then
-                local ang = math.deg(math.acos(math.clamp(dot3(o, d) / o.Magnitude, -1, 1)))
-                if ang <= S.sa.maxAngle then
-                    saSay(("Diarahin ke %s (geser %d derajat) [dipanggil %dx]"):format(tostring(who), math.floor(ang), S.sa.calls))
-                    return d
+    return SP
+end)()
+
+-- ============================================================
+-- SILENT AIM (dengan SmartPredict terintegrasi)
+-- ============================================================
+State.SilentObj = (function()
+    local T   = State.TOFSilent
+    local obj = {}
+    local effects, original
+    local installing = false
+
+    local killerCache, killerCacheAt = nil, 0
+    local function killerChar()
+        local now = os.clock()
+        if killerCache and killerCache.Parent and now - killerCacheAt < 0.5 then return killerCache end
+        killerCacheAt = now
+        killerCache = nil
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP and p.Character then
+                local team = p.Team and string.lower(p.Team.Name) or ""
+                if string.find(team, "killer", 1, true) or p.Character:FindFirstChild("Lookscriptkiller", true) then
+                    killerCache = p.Character
+                    return killerCache
                 end
-                saSay("Lolos asli: geser " .. math.floor(ang) .. " derajat > batas [dipanggil " .. S.sa.calls .. "x]")
-            else
-                saSay("Lolos asli: " .. tostring(okC and (why or ("arah asli bukan Vector3: " .. typeof(o))) or d) .. " [dipanggil " .. S.sa.calls .. "x]")
             end
-            return table.unpack(r, 1, r.n)
         end
+        return nil
     end
-    local function install()
-        local m = game:GetService("ReplicatedStorage"):FindFirstChild("Modules")
-        m = m and m:FindFirstChild("Items")
-        m = m and m:FindFirstChild("TwistOfFate")
-        m = m and m:FindFirstChild("TwistoffateEffects")
-        if not m then return false, "modul pistol belum ada (masuk match dulu)" end
-        local ok, mod = pcall(require, m)
-        if not ok or type(mod) ~= "table" or type(mod.aimDirection) ~= "function" then return false, "aimDirection ga ada" end
-        local rec = patched[mod]
-        if rec and mod.aimDirection == rec.wrapper then return true end
-        local orig = mod.aimDirection
-        local w = makeWrapper(orig)
-        patched[mod] = {orig = orig, wrapper = w}
-        mod.aimDirection = w
-        return true, "baru"
+
+    local function targetPart(ch)
+        local pick = T.AimPart
+        if pick == "Head" then
+            local h = ch:FindFirstChild("Head")
+            if h then return h end
+        elseif pick == "HumanoidRootPart" then
+            local r = ch:FindFirstChild("HumanoidRootPart")
+            if r then return r end
+        end
+        return ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso") or ch:FindFirstChild("HumanoidRootPart")
     end
-    task.spawn(function()
-        local was = false
-        while running do
-            local ok, a, b = pcall(install)
-            if ok and a then
-                if b == "baru" or not was then
-                    saSay(S.sa.on and "ON, nunggu tembakan" or "Status: OFF (modul pistol kepasang)")
-                end
-                was = true
-            else
-                was = false
-                saSay("Menunggu modul pistol: " .. tostring(ok and b or a))
+
+    local function hasTOF(ch)
+        if not ch then return false end
+        if ch:FindFirstChild("Twist of Fate") then return true end
+        local eq = string.lower(tostring(LP:GetAttribute("EquippedItem") or ""))
+        return eq:find("twist", 1, true) ~= nil or eq:find("fate", 1, true) ~= nil
+    end
+
+    local function muzzle(ch)
+        return getTOFLaserOrigin(ch)
+    end
+
+    -- konstanta legacy predictor
+    local PROJ_SPEED     = 800
+    local INTERP_DELAY   = 0.05
+    local HISTORY_KEEP   = 1.4
+    local VEL_CAP        = 60
+    local Y_VEL_CLAMP    = 14
+    local TELEPORT_STEP  = 12
+    local history = setmetatable({}, { __mode = "k" })
+
+    local function record(part, now)
+        local list = history[part]
+        if not list then list = {}; history[part] = list end
+        local pos  = part.Position
+        local last = list[#list]
+        if last and (pos - last.p).Magnitude > TELEPORT_STEP then table.clear(list) end
+        list[#list + 1] = { t = now, p = pos }
+        while #list > 2 and now - list[1].t > HISTORY_KEEP do table.remove(list, 1) end
+    end
+
+    local function limitVel(v)
+        v = Vector3.new(v.X, math.clamp(v.Y, -Y_VEL_CLAMP, Y_VEL_CLAMP), v.Z)
+        if v.Magnitude > VEL_CAP then v = v.Unit * VEL_CAP end
+        return v
+    end
+    local function flat(v) return Vector3.new(v.X, 0, v.Z) end
+
+    local function latencyLead()
+        local ok, ping = pcall(function() return LP:GetNetworkPing() end)
+        local rtt = (ok and type(ping) == "number" and ping > 0) and math.clamp(ping, 0.02, 0.4) or 0.08
+        return (rtt + INTERP_DELAY) * 0.8
+    end
+
+    -- legacy recorder (dipakai kalau SmartPredict = false dan Predict/ZigZag on)
+    track(RunService.Heartbeat:Connect(function()
+        if unloaded or not (T.Enabled and not T.SmartPredict and (T.Predict or T.ZigZag)) then return end
+        local kc = killerChar()
+        local part = kc and targetPart(kc)
+        if part then record(part, os.clock()) end
+    end))
+
+    local function observedVel(part)
+        local list = history[part]
+        if not list or #list < 3 then return nil end
+        if os.clock() - list[#list].t > 0.15 then return nil end
+        return State.Motion.Regress(list, list[#list].t, 0.14, 0.07)
+    end
+
+    local function getVelocity(part, hrp, hum)
+        local base = hrp.AssemblyLinearVelocity
+        local obs  = observedVel(part)
+        if obs and obs.Magnitude > 3 and obs.Magnitude < 120 then
+            local bf = flat(base)
+            if bf.Magnitude < 1.5 or flat(obs):Dot(bf) < 0 then base = obs end
+        end
+        if hum then
+            local md = hum.MoveDirection
+            if md.Magnitude > 0.05 then
+                local intent = md * hum.WalkSpeed
+                local bf = flat(base)
+                if bf.Magnitude > 0.5 and flat(intent):Dot(bf) < 0 then base = intent end
             end
-            task.wait(2)
         end
+        return limitVel(base)
+    end
+
+    local function zzResiduals(list, tn, centerAt)
+        local res = {}
+        for i = 1, #list do
+            local e = list[i]
+            if e.t >= tn - 1.2 then res[#res + 1] = { t = e.t, p = e.p, r = flat(e.p - centerAt(e.t)) } end
+        end
+        return res
+    end
+
+    local function zzCross(res, u)
+        local sm = {}
+        local n = #res
+        for i = 1, n do
+            local a1, a2, a3 = res[math.max(i - 1, 1)].r:Dot(u), res[i].r:Dot(u), res[math.min(i + 1, n)].r:Dot(u)
+            sm[i] = (a1 + a2 + a3) / 3
+        end
+        local cross, amps, curMax = {}, {}, 0
+        for i = 2, n do
+            curMax = math.max(curMax, math.abs(sm[i - 1]))
+            if sm[i - 1] * sm[i] < 0 then
+                local f = math.abs(sm[i - 1]) / (math.abs(sm[i - 1]) + math.abs(sm[i]))
+                cross[#cross + 1] = res[i - 1].t + (res[i].t - res[i - 1].t) * f
+                amps[#amps + 1] = curMax
+                curMax = 0
+            end
+        end
+        return cross, amps, sm
+    end
+
+    local function zzMean(res, t1, t2)
+        local sx, sz, st, n = 0, 0, 0, 0
+        for i = 1, #res do
+            local e = res[i]
+            if e.t >= t1 and e.t <= t2 then
+                sx, sz, st, n = sx + e.p.X, sz + e.p.Z, st + e.t, n + 1
+            end
+        end
+        if n < 2 then return nil end
+        return Vector3.new(sx / n, 0, sz / n), st / n
+    end
+
+    local function zigzagPoint(part, from)
+        local list = history[part]
+        if not list or #list < 12 then return nil end
+        local tn = list[#list].t
+        if tn - list[1].t < 0.6 then return nil end
+        local slope3, center = State.Motion.Regress(list, tn, 1.2, 0.6)
+        if not slope3 then return nil end
+        local res = zzResiduals(list, tn, function(t) return center + slope3 * (t - tn) end)
+        local best, bestMag = nil, 0
+        for i = 1, #res do
+            local m = res[i].r.Magnitude
+            if m > bestMag then best, bestMag = res[i].r, m end
+        end
+        local t0 = (center - from).Magnitude / PROJ_SPEED + latencyLead()
+        if not best or bestMag < 0.5 or #res < 9 then return nil end
+        local u = best.Unit
+        local cross = zzCross(res, u)
+        if #cross < 4 then return nil end
+        local idx0, k = 1, #cross - 1
+        if k % 2 == 1 then idx0, k = 2, k - 1 end
+        if k < 2 then return nil end
+        local cm, tm = zzMean(res, cross[idx0], cross[idx0 + k])
+        if not cm then return nil end
+        local drift = Vector3.zero
+        if k >= 4 then
+            local m1, t1 = zzMean(res, cross[idx0], cross[idx0 + 2])
+            local m2, t2 = zzMean(res, cross[idx0 + k - 2], cross[idx0 + k])
+            if m1 and m2 and t2 - t1 > 0.2 then drift = (m2 - m1) / (t2 - t1) end
+        end
+        if drift.Magnitude > 30 then drift = drift.Unit * 30 end
+        local cNow = cm + drift * (tn - tm)
+        local res2 = zzResiduals(list, tn, function(t) return cNow + drift * (t - tn) end)
+        local cross2, amps2, sm2 = zzCross(res2, u)
+        if #cross2 < 3 then return nil end
+        local halves, hsum = {}, 0
+        for i = 2, #cross2 do
+            local h = cross2[i] - cross2[i - 1]
+            halves[#halves + 1] = h
+            hsum = hsum + h
+        end
+        local H = hsum / #halves
+        local base = Vector3.new(cNow.X, list[#list].p.Y, cNow.Z) + drift * t0
+        if H < 0.1 or H > 0.8 then return nil end
+        local var = 0
+        for _, h in ipairs(halves) do var = var + (h - H) * (h - H) end
+        local conf = math.clamp(1 - (math.sqrt(var / #halves) / H) / 0.35, 0, 1)
+        if conf <= 0.1 then return nil end
+        local ampSum, ampN = 0, 0
+        for i = 2, #amps2 do ampSum, ampN = ampSum + amps2[i], ampN + 1 end
+        local A = ampN > 0 and ampSum / ampN or bestMag
+        local sgn = sm2[#sm2] >= 0 and 1 or -1
+        local phase = (tn - cross2[#cross2] + t0) / H
+        return base + u * (sgn * A * math.sin(math.pi * phase) * conf)
+    end
+
+    local lastMoveAt = setmetatable({}, { __mode = "k" })
+
+    local function aimPoint(part, from)
+        local pos = part.Position
+
+        -- ===== SMART PREDICT =====
+        if T.SmartPredict then
+            local ch = part.Parent
+            if ch then
+                local d = (pos - from).Magnitude
+                local aimPos = State.SmartPredict.Compute(part, ch, from, d)
+                if aimPos then return aimPos end
+            end
+            return pos
+        end
+
+        -- ===== Fallback: legacy predictor =====
+        if not (T.Predict or T.ZigZag) then return pos end
+        do
+            local ch0  = part.Parent
+            local hrp0 = ch0 and ch0:FindFirstChild("HumanoidRootPart")
+            local hum0 = ch0 and ch0:FindFirstChildOfClass("Humanoid")
+            local now  = os.clock()
+            local moving = false
+            if hrp0 then
+                local v1 = flat(hrp0.AssemblyLinearVelocity).Magnitude
+                local v2 = flat(getVelocity(part, hrp0, hum0)).Magnitude
+                moving = v1 > 2.5 or v2 > 2.5
+            end
+            if moving or not lastMoveAt[part] then lastMoveAt[part] = now end
+            if now - lastMoveAt[part] > 0.25 then return pos end
+        end
+        if T.ZigZag then
+            local zp = zigzagPoint(part, from)
+            if zp then return zp end
+        end
+        if not T.Predict then return pos end
+        local ch  = part.Parent
+        local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+        if not hrp then return pos end
+        local hum = ch:FindFirstChildOfClass("Humanoid")
+        local vel = getVelocity(part, hrp, hum)
+        if vel.Magnitude < 1 then return pos end
+        local lat = latencyLead()
+        local _, acc = State.Motion.Estimate(history[part])
+        acc = acc and flat(acc) * 0.8 or Vector3.zero
+        local t = (pos - from).Magnitude / PROJ_SPEED + lat
+        local predicted = pos
+        for _ = 1, 3 do
+            local tc = math.min(t, 0.3)
+            local a2 = acc
+            if (vel + a2 * tc):Dot(vel) < 0 then a2 = -vel / math.max(tc, 0.05) end
+            predicted = pos + vel * t + a2 * (0.5 * tc * tc)
+            t = (predicted - from).Magnitude / PROJ_SPEED + lat
+        end
+        local scale  = math.clamp((tonumber(T.LeadScale) or 100) / 100, 0.3, 3)
+        local offset = (predicted - pos) * scale
+        if offset.Magnitude > 30 then offset = offset.Unit * 30 end
+        return pos + offset
+    end
+
+    local function inFov(pos)
+        local cam = workspace.CurrentCamera
+        if not cam then return false end
+        local to = pos - cam.CFrame.Position
+        if to.Magnitude < 0.1 then return true end
+        local dot = math.clamp(cam.CFrame.LookVector:Dot(to.Unit), -1, 1)
+        return math.deg(math.acos(dot)) <= (tonumber(T.FOV) or 120) / 2
+    end
+
+    local function compute(character, ignoreFov)
+        local kc   = killerChar()
+        local part = kc and targetPart(kc)
+        if not part then return nil end
+        local from = muzzle(character)
+        if not from then return nil end
+        local pos  = aimPoint(part, from)
+        if not ignoreFov and not inFov(pos) then return nil end
+        local d = pos - from
+        if d.Magnitude < 0.01 then return nil end
+        return d.Unit
+    end
+
+    local circleGui, circleFrame, laserPart
+    local activeTool, toolConns = nil, {}
+    local isFiring, releaseUntil  = false, 0
+    local lastAimDir, lastAimAt   = nil, 0
+
+    local function clearToolConnections()
+        for _, c in ipairs(toolConns) do pcall(function() c:Disconnect() end) end
+        table.clear(toolConns)
+        activeTool    = nil
+        isFiring, releaseUntil = false, 0
+    end
+
+    local mouseHeld = false
+    track(UserInputService.InputBegan:Connect(function(input, processed)
+        if processed then return end
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            mouseHeld = true
+        end
+    end))
+    track(UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            mouseHeld    = false
+            releaseUntil = tick() + 0.12
+        end
+    end))
+
+    local BULLET_LASER_MAX = 500
+
+    local function bindActiveTool(ch)
+        local tool = ch and ch:FindFirstChild("Twist of Fate")
+        if tool == activeTool then return end
+        clearToolConnections()
+        mouseHeld = false
+        if not (tool and tool:IsA("Tool")) then return end
+        activeTool = tool
+        toolConns[#toolConns + 1] = tool.Activated:Connect(function()
+            isFiring = true; releaseUntil = 0
+        end)
+        toolConns[#toolConns + 1] = tool.Deactivated:Connect(function()
+            State.AimHold.held = false
+            isFiring = false
+            releaseUntil = tick() + 0.12
+        end)
+        toolConns[#toolConns + 1] = tool.Unequipped:Connect(function()
+            State.AimHold.held = false
+            isFiring = false
+            releaseUntil = 0
+        end)
+    end
+
+    local function ensureCircle()
+        if circleGui and circleGui.Parent then return true end
+        local parent
+        pcall(function() parent = (gethui and gethui()) or game:GetService("CoreGui") end)
+        parent = parent or LP:FindFirstChildOfClass("PlayerGui")
+        if not parent then return false end
+        local sg = Instance.new("ScreenGui")
+        sg.Name = "CUQYPUQY_TOFSilentFOV"; sg.ResetOnSpawn = false
+        sg.IgnoreGuiInset = true; sg.DisplayOrder = 20
+        local f = Instance.new("Frame")
+        f.AnchorPoint = Vector2.new(0.5, 0.5)
+        f.Position = UDim2.fromScale(0.5, 0.5)
+        f.BackgroundTransparency = 1; f.BorderSizePixel = 0
+        f.Parent = sg
+        local corner = Instance.new("UICorner"); corner.CornerRadius = UDim.new(1, 0); corner.Parent = f
+        local stroke = Instance.new("UIStroke"); stroke.Color = Color3.fromRGB(255, 255, 255)
+        stroke.Thickness = 1.5; stroke.Transparency = 0.2; stroke.Parent = f
+        local ok = pcall(function() sg.Parent = parent end)
+        if not ok then return false end
+        circleGui, circleFrame = sg, f
+        return true
+    end
+
+    local function circleRadius(cam)
+        local half  = math.rad(math.clamp((tonumber(T.FOV) or 120) / 2, 1, 85))
+        local halfV = math.rad(cam.FieldOfView) / 2
+        local r = (cam.ViewportSize.Y / 2) * math.tan(half) / math.tan(halfV)
+        local visibleCap = math.min(cam.ViewportSize.X, cam.ViewportSize.Y) * 0.48
+        return math.clamp(r, 12, visibleCap)
+    end
+
+    local function hideLaser()
+        if laserPart then laserPart.Transparency = 1 end
+    end
+
+    local function updateLaser(from, to)
+        if not (laserPart and laserPart.Parent) then
+            local p = Instance.new("Part")
+            p.Name = "CUQYPUQY_TOFSilentLaser"
+            p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = true, false, false, false, false
+            p.Material = Enum.Material.Neon
+            p.Color    = Color3.fromRGB(255, 40, 40) -- Red aim laser
+            p.Transparency = 1
+            p.Parent = workspace
+            laserPart = p
+        end
+        local dist = (to - from).Magnitude
+        if dist < 0.5 then return hideLaser() end
+        local thick = math.clamp(dist * 0.0015, 0.12, 0.3)
+        laserPart.Size  = Vector3.new(thick, thick, dist)
+        laserPart.CFrame = CFrame.new((from + to) / 2, to)
+        laserPart.Transparency = 0
+    end
+
+    local aimRay = RaycastParams.new()
+    aimRay.FilterType = Enum.RaycastFilterType.Exclude
+    aimRay.RespectCanCollide = true
+
+    local function drawAimLaser(ch, from, dir)
+        aimRay.FilterDescendantsInstances = { ch }
+        local res = workspace:Raycast(from, dir * BULLET_LASER_MAX, aimRay)
+        updateLaser(from, res and res.Position or (from + dir * BULLET_LASER_MAX))
+    end
+
+    local renderBindName = "CUQYPUQY_TOFSilentLaser_" .. tostring(LP.UserId)
+    pcall(function() RunService:UnbindFromRenderStep(renderBindName) end)
+    RunService:BindToRenderStep(renderBindName, Enum.RenderPriority.Last.Value, function()
+        local active = T.Enabled and not unloaded
+        local cam = workspace.CurrentCamera
+        if active and T.ShowCircle and cam and ensureCircle() then
+            circleGui.Enabled = true
+            local r = circleRadius(cam)
+            circleFrame.Size = UDim2.fromOffset(r * 2, r * 2)
+        elseif circleGui then
+            circleGui.Enabled = false
+        end
+
+        if not active or not T.ShowLaser then return hideLaser() end
+        local ch = LP.Character
+        bindActiveTool(ch)
+        if not hasTOF(ch) then State.AimHold.held = false; return hideLaser() end
+        if State.AimHold.ok and not State.AimHold.held then return hideLaser() end
+        local from = muzzle(ch)
+        if not from then return hideLaser() end
+        local good, dir = pcall(compute, ch, true)
+        if not (good and typeof(dir) == "Vector3") then
+            dir = nil
+            if cam then
+                aimRay.FilterDescendantsInstances = { ch }
+                local hit = workspace:Raycast(cam.CFrame.Position, cam.CFrame.LookVector * BULLET_LASER_MAX, aimRay)
+                local target = hit and hit.Position or (cam.CFrame.Position + cam.CFrame.LookVector * BULLET_LASER_MAX)
+                local d = target - from
+                dir = d.Magnitude > 0.5 and d.Unit or cam.CFrame.LookVector
+            end
+        end
+        if not dir then return hideLaser() end
+        pcall(drawAimLaser, ch, from, dir)
     end)
-    S.saRestore = function()
-        for mod, rec in pairs(patched) do
-            pcall(function() if mod.aimDirection == rec.wrapper then mod.aimDirection = rec.orig end end)
+
+    local function restore()
+        if effects and original then
+            pcall(function() effects.aimDirection = original end)
         end
     end
+
+    local function install()
+        if original or installing then return end
+        installing = true
+        task.spawn(function()
+            local ok = pcall(function()
+                local rs = game:GetService("ReplicatedStorage")
+                local m  = rs:WaitForChild("Modules", 10):WaitForChild("Items", 10):WaitForChild("TwistOfFate", 10):WaitForChild("TwistoffateEffects", 10)
+                local e  = require(m)
+                local orig = e.aimDirection
+                if type(orig) ~= "function" then error("no aimDirection") end
+                e.aimDirection = function(character, camCF)
+                    if unloaded or not T.Enabled then return orig(character, camCF) end
+                    -- RawMode ON saat menembak (lead mentah = presisi), OFF saat preview (smooth)
+                    if T.SmartPredict then State.SmartPredict.SetRawMode(true) end
+                    local good, dir = pcall(compute, character)
+                    if T.SmartPredict then State.SmartPredict.SetRawMode(false) end
+                    if good and dir then
+                        lastAimDir, lastAimAt = dir, tick()
+                        if T.SmartPredict then State.SmartPredict.RecordShot() end
+                        return dir
+                    end
+                    local res = orig(character, camCF)
+                    if typeof(res) == "Vector3" then lastAimDir, lastAimAt = res, tick() end
+                    return res
+                end
+                effects, original = e, orig
+            end)
+            installing = false
+            if ok and unloaded then restore() end
+        end)
+    end
+
+    function obj:Refresh()
+        if T.Enabled then State.AimHold.Install(); install() end
+    end
+
+    function obj:Destroy()
+        T.Enabled = false
+        pcall(function() RunService:UnbindFromRenderStep(renderBindName) end)
+        clearToolConnections()
+        mouseHeld = false
+        restore()
+        if circleGui then pcall(function() circleGui:Destroy() end) end
+        if laserPart then pcall(function() laserPart:Destroy() end) end
+    end
+
+    return obj
+end)()
+
+-- ============================================================
+-- EXPORT
+-- ============================================================
+local function SetTOFSilent(enabled)
+    State.TOFSilent.Enabled = enabled == true
+    State.SilentObj:Refresh()
 end
-initSilentAim()
+
+SetTOFSilent(false)
+
+local TOF_API = {
+    State = State,
+    setEnabled = SetTOFSilent,
+    setPredict = function(value) State.TOFSilent.Predict = value == true end,
+    setZigZag = function(value) State.TOFSilent.ZigZag = value == true end,
+    setSmartPredict = function(value) State.TOFSilent.SmartPredict = value == true end,
+    setUseSnap = function(value) State.TOFSilent.UseSnap = value == true end,
+    setUseTravel = function(value) State.TOFSilent.UseTravel = value == true end,
+    setWallCheck = function(value) State.TOFSilent.WallCheck = value == true end,
+    setShowFOV = function(value) State.TOFSilent.ShowCircle = value == true end,
+    setShowLaser = function(value) State.TOFSilent.ShowLaser = value == true end,
+    setFOV = function(value)
+        State.TOFSilent.FOV = math.clamp(tonumber(value) or 120, 10, 360)
+    end,
+    setLeadScale = function(value)
+        State.TOFSilent.LeadScale = math.clamp(tonumber(value) or 100, 30, 300)
+    end,
+}
+
+getgenv().CUQYPUQY_TOF = TOF_API
+getgenv().CUQYPUQY_SetToFSilentAim = SetTOFSilent
+getgenv().CUQYPUQY_ToFPeekTarget = function() return nil end
+getgenv().KinonTOFSilent = {
+    State = State,
+    Set = SetTOFSilent,
+}
+end
+
+-- DBD Stun Pistol (ported from cuqyrorrrrr3): audio-only alert when a killer becomes stunned.
+-- Grouped under Silent Aim TOF. No GUI/Highlight/ESP is created.
+do
+    local DBDStunPistol = { Enabled = false, Seen = {}, Conn = nil, LastScan = 0 }
+
+    local function IsKiller(player, character)
+        if not player or player == LocalPlayer or not character then return false end
+        local function hasRole(inst)
+            if not inst then return false end
+            local role = tostring(inst:GetAttribute("Role") or ""):lower()
+            return role == "killer" or inst:GetAttribute("IsKiller") == true
+        end
+        if hasRole(player) or hasRole(character) then return true end
+        if player.Team then
+            local teamName = player.Team.Name:lower()
+            if teamName:find("killer") or teamName:find("slasher")
+                or teamName:find("hunter") or teamName:find("monster") then
+                return true
+            end
+        end
+        local killersFolder = workspace:FindFirstChild("Killers")
+        if killersFolder and character:IsDescendantOf(killersFolder) then return true end
+        return false
+    end
+
+    local function PlayStun(character)
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        if not root then return end
+        pcall(function()
+            local sound = Instance.new("Sound")
+            sound.Name = "DBDStunPistolSound"
+            sound.Volume = 5
+            sound.SoundId = "rbxassetid://140209514807090"
+            sound.Parent = root
+            sound:Play()
+            sound.Ended:Connect(function() pcall(function() sound:Destroy() end) end)
+            task.delay(6, function()
+                pcall(function() if sound.Parent then sound:Destroy() end end)
+            end)
+        end)
+    end
+
+    local function SetEnabled(value)
+        DBDStunPistol.Enabled = value == true
+        if DBDStunPistol.Conn then
+            DBDStunPistol.Conn:Disconnect()
+            DBDStunPistol.Conn = nil
+        end
+        table.clear(DBDStunPistol.Seen)
+        if not DBDStunPistol.Enabled then return end
+
+        DBDStunPistol.Conn = RunService.Heartbeat:Connect(function()
+            if os.clock() - DBDStunPistol.LastScan < 0.12 then return end
+            DBDStunPistol.LastScan = os.clock()
+            local active = {}
+            for _, player in ipairs(Players:GetPlayers()) do
+                local character = player.Character
+                if character and IsKiller(player, character) then
+                    if character:GetAttribute("IsStunned") == true then
+                        active[character] = true
+                        if not DBDStunPistol.Seen[character] then
+                            PlayStun(character)
+                        end
+                    end
+                end
+            end
+            for character in pairs(DBDStunPistol.Seen) do
+                if not active[character] then DBDStunPistol.Seen[character] = nil end
+            end
+            for character in pairs(active) do
+                DBDStunPistol.Seen[character] = true
+            end
+        end)
+    end
+
+    getgenv().CUQYPUQY_DBDStunPistol = { SetEnabled = SetEnabled, State = DBDStunPistol }
+end
+end
 -- ===== Silent Butcher (adaptasi langsung dari vd_mobile) =====
 local function initSilentButcher()
     local CollectionService = game:GetService("CollectionService")
@@ -8824,7 +9731,7 @@ track(UIS.InputBegan:Connect(function(i, gp)
     local keyName = i.KeyCode.Name
     local targets = {
         AutoParry = "PAR_On",
-        SilentAim = "SA_On",
+        SilentAim = "TOF_On",
         Moonwalk = "MW_On",
     }
     for bind, toggleId in pairs(targets) do
@@ -8840,7 +9747,7 @@ function cleanup()
     running = false
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
     scUnbind()
-    pcall(function() if S.saRestore then S.saRestore() end end)
+    pcall(function() if S.tofRestore then S.tofRestore() end end)
     pcall(function() if S.butcherRestore then S.butcherRestore() end end)
     pcall(function() if S.svRestore then S.svRestore() end end)
     pcall(function() if S.fvRestore then S.fvRestore() end end)
