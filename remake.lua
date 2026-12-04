@@ -2055,7 +2055,7 @@ local chip = new("Frame", {Size = UDim2.fromOffset(0, 16), AutomaticSize = Enum.
     BackgroundColor3 = T.sel, BorderSizePixel = 0, LayoutOrder = 2}, hl)
 round(chip, 8)
 pad(chip, 7, 0, 7, 0)
-local ver = mkLabel(chip, "v1 Beta", 9, T.dim, F_BOLD, CENTER)
+local ver = mkLabel(chip, "FINAL", 9, T.dim, F_BOLD, CENTER)
 ver.Size = UDim2.fromOffset(0, 16); ver.AutomaticSize = Enum.AutomaticSize.X
 local closeBtn = new("TextButton", {Size = UDim2.fromOffset(24, 24), AnchorPoint = Vector2.new(1, 0.5),
     Position = UDim2.new(1, -8, 0.5, -1), BackgroundTransparency = 1, Text = "", AutoButtonColor = false}, header)
@@ -3422,6 +3422,10 @@ cSC:Dropdown("SC_Mode", "Method", {"Normal", "Perfect"}, S.sc.mode, function(v)
 end)
 cSC:Toggle("SC_KingScourge", "Auto Normal Skill Check (King's Scourge)", false, function(v) S.autoSkill.KingScourge = v == true end)
 cSC:Toggle("SC_HideUI", "Hide skill check UI", false, function(v) S.autoSkill.HideUI = v == true; S.autoSkill.HideUIApply() end)
+S.autoJongkok = {AutoDodge = false, AutoWiggle = false}
+local cAJ = tSurv:Group("Auto Jongkok", 1)
+cAJ:Toggle("AJ_AutoDodge", "Auto Dodge Crouch", false, function(v) S.autoJongkok.AutoDodge = v == true end)
+cAJ:Toggle("AJ_AutoWiggle", "Auto Wiggle", false, function(v) S.autoJongkok.AutoWiggle = v == true end)
 -- ===== Putar generator (tombol GEN di layar) =====
 -- Dasar: recon generator 2026-12-03. Server ngitung progres ~0.9%/dtk per sesi repair (PlayersRepairingCount); client cuma ngirim
 -- RepairEvent(titik, true/false, nil, guid, karakter). Tap GEN pas lagi repair: karakter pindah (CFrame) ke sisi generator di samping,
@@ -6668,8 +6672,127 @@ do
         end)
     end
 
-    getgenv().CUQYPUQY_DBDStunPistol = { SetEnabled = SetEnabled, State = DBDStunPistol }
+getgenv().CUQYPUQY_DBDStunPistol = { SetEnabled = SetEnabled, State = DBDStunPistol }
 end
+end
+-- Source Auto Dodge Crouch + Auto Wiggle, isolated from God Mode and other Survivor features.
+do
+    local state = S.autoJongkok
+    local localPlayer = lp
+    local replicatedStorage = game:GetService("ReplicatedStorage")
+    local runtime = game:GetService("RunService")
+    local crouchBusy = false
+    local function getRemote(...)
+        local node = replicatedStorage
+        for _, name in ipairs({...}) do node = node and node:FindFirstChild(name) end
+        return node
+    end
+    local function triggerCrouch()
+        if crouchBusy or not running or not state.AutoDodge then return end
+        crouchBusy = true
+        task.spawn(function()
+            local ok, err = pcall(function()
+                if not running or not state.AutoDodge then return end
+                local character = localPlayer.Character
+                if not character then return end
+                local humanoid = character:FindFirstChildOfClass("Humanoid")
+                local changeAttr = getRemote("Remotes", "Mechanics", "ChangeAttribute")
+                local function pressCrouchButton()
+                    pcall(function()
+                        local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui")
+                        local mobile = playerGui and playerGui:FindFirstChild("Survivor-mob")
+                        local controls = mobile and mobile:FindFirstChild("Controls")
+                        local button = controls and controls:FindFirstChild("crouch")
+                        if button and type(firesignal) == "function" then firesignal(button.MouseButton1Click) end
+                    end)
+                end
+                pcall(function() character:SetAttribute("Crouching", true) end)
+                if changeAttr then pcall(function() changeAttr:FireServer("Crouchingserver", true) end) end
+                local runEvent = getRemote("Remotes", "Chase", "Runevent")
+                if runEvent then pcall(function() runEvent:FireServer(character, false) end) end
+                if humanoid then pcall(function() humanoid:ChangeState(Enum.HumanoidStateType.Landed) end) end
+                pressCrouchButton()
+                local started = tick()
+                while running and state.AutoDodge and tick() - started < 1.2 do
+                    if changeAttr then pcall(function() changeAttr:FireServer("Crouchingserver", true) end) end
+                    task.wait(0.1)
+                end
+                pcall(function() character:SetAttribute("Crouching", false) end)
+                if changeAttr then pcall(function() changeAttr:FireServer("Crouchingserver", false) end) end
+                if humanoid then pcall(function() humanoid:ChangeState(Enum.HumanoidStateType.Landed) end) end
+                pressCrouchButton()
+            end)
+            crouchBusy = false
+            if not ok then warn("[Auto Jongkok] Auto Dodge Crouch error: " .. tostring(err)) end
+        end)
+    end
+
+    local dodgeAnimationId = "100014992013740"
+    local watchedCharacters = setmetatable({}, {__mode = "k"})
+    local watchedAnimators = setmetatable({}, {__mode = "k"})
+    local function attachAnimator(killerCharacter, animator)
+        if not animator or watchedAnimators[animator] then return end
+        watchedAnimators[animator] = true
+        track(animator.AnimationPlayed:Connect(function(animationTrack)
+            if not running or not state.AutoDodge then return end
+            local animation = animationTrack and animationTrack.Animation
+            local animationId = animation and animation.AnimationId or ""
+            if animationId:match("%d+") ~= dodgeAnimationId then return end
+            local character = localPlayer.Character
+            if not character then return end
+            local characterState = character:GetAttribute("State")
+            if character:GetAttribute("Knocked") == true or character:GetAttribute("IsHooked") == true
+                or characterState == "Downed" or characterState == "Dead" then return end
+            local root = character:FindFirstChild("HumanoidRootPart")
+            local killerRoot = killerCharacter and killerCharacter:FindFirstChild("HumanoidRootPart")
+            if root and killerRoot and (root.Position - killerRoot.Position).Magnitude <= 40 then triggerCrouch() end
+        end))
+    end
+    local function attachKiller(character)
+        if not character or watchedCharacters[character] then return end
+        watchedCharacters[character] = true
+        local humanoid = character:FindFirstChildOfClass("Humanoid") or character:WaitForChild("Humanoid", 5)
+        if not humanoid then return end
+        local animator = humanoid:FindFirstChildOfClass("Animator") or humanoid:WaitForChild("Animator", 5)
+        if animator then attachAnimator(character, animator) end
+        track(humanoid.ChildAdded:Connect(function(child)
+            if child:IsA("Animator") then attachAnimator(character, child) end
+        end))
+    end
+    local function watchPlayer(player)
+        if player == localPlayer then return end
+        local function tryAttach()
+            if not running then return end
+            if player.Team and player.Team.Name == "Killer" and player.Character then attachKiller(player.Character) end
+        end
+        track(player.CharacterAdded:Connect(function()
+            task.wait(0.2)
+            tryAttach()
+        end))
+        track(player:GetPropertyChangedSignal("Team"):Connect(tryAttach))
+        tryAttach()
+    end
+    for _, player in ipairs(Players:GetPlayers()) do watchPlayer(player) end
+    track(Players.PlayerAdded:Connect(watchPlayer))
+
+    local wiggle = {Spam = 5, Last = 0}
+    track(runtime.Heartbeat:Connect(function()
+        if not running or not state.AutoWiggle then return end
+        local now = os.clock()
+        if now - wiggle.Last < 0.1 then return end
+        wiggle.Last = now
+        local character = localPlayer.Character
+        if not character then return end
+        local carriedFlag = character:FindFirstChild("IsCarried")
+        local carryingFlag = character:FindFirstChild("IsCarrying")
+        local carried = (carriedFlag and carriedFlag.Value) or (carryingFlag and carryingFlag.Value)
+        if not carried then return end
+        local remotes = replicatedStorage:FindFirstChild("Remotes")
+        local carry = remotes and remotes:FindFirstChild("Carry")
+        local event = carry and carry:FindFirstChild("SelfUnHookEvent")
+        if not event then return end
+        for _ = 1, wiggle.Spam do pcall(function() event:FireServer() end) end
+    end))
 end
 -- ===== Silent Butcher (adaptasi langsung dari vd_mobile) =====
 local function initSilentButcher()
